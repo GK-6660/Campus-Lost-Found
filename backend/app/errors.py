@@ -4,8 +4,9 @@ from dataclasses import dataclass
 
 
 class Unauthenticated(Exception):
-    def __init__(self, message: str = "未登录") -> None:
+    def __init__(self, message: str = "未登录", code: str = "unauthenticated") -> None:
         super().__init__(message)
+        self.code = code
 
 
 class Forbidden(Exception):
@@ -41,6 +42,12 @@ class FieldError:
 
 
 class ValidationError(Exception):
-    def __init__(self, fields: list[FieldError], message: str = "字段不合法") -> None:
+    def __init__(
+        self,
+        fields: list[FieldError],
+        message: str = "字段不合法",
+        code: str = "validation_error",
+    ) -> None:
         super().__init__(message)
         self.fields = fields
+        self.code = code

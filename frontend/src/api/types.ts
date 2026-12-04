@@ -38,6 +38,19 @@ export type PlaceCode =
   | "gym"
   | "admin_building";
 
+export type PathCode =
+  | "path_library_canteen_1"
+  | "path_library_admin"
+  | "path_library_teaching_a"
+  | "path_canteen_1_canteen_2"
+  | "path_dorm_canteen_2"
+  | "path_teaching_a_teaching_b"
+  | "path_teaching_b_gym"
+  | "path_gym_canteen_2";
+
+/** 拾获地点可以是一栋楼，也可以是两栋楼之间的固定路径。 */
+export type FoundPlaceCode = PlaceCode | PathCode;
+
 export type DayPart = "morning" | "afternoon" | "evening";
 export type ItemType = "lost" | "found";
 export type ItemStatus = "draft" | "open" | "returned" | "closed";
@@ -71,7 +84,7 @@ export type Item = {
   day_part: DayPart | null;
   visited_places: PlaceCode[] | null;
   places_ordered: boolean | null;
-  found_place: PlaceCode | null;
+  found_place: FoundPlaceCode | null;
   place_note: string | null;
   subscribe_matches: boolean | null;
   image_id: string | null;
@@ -128,7 +141,7 @@ export type ItemCreate = {
   day_part?: DayPart | null;
   visited_places?: PlaceCode[] | null;
   places_ordered?: boolean | null;
-  found_place?: PlaceCode | null;
+  found_place?: FoundPlaceCode | null;
   place_note?: string | null;
   subscribe_matches?: boolean | null;
   image_id?: string | null;
@@ -144,7 +157,7 @@ export type ItemPatch = {
   day_part?: DayPart | null;
   visited_places?: PlaceCode[] | null;
   places_ordered?: boolean | null;
-  found_place?: PlaceCode | null;
+  found_place?: FoundPlaceCode | null;
   place_note?: string | null;
   subscribe_matches?: boolean | null;
   image_id?: string | null;

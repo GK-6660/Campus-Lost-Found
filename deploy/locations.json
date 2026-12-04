@@ -1,0 +1,18 @@
+{
+  "library": { "x": 0, "y": 0 },
+  "teaching_a": { "x": 250, "y": 0 },
+  "teaching_b": { "x": 500, "y": 0 },
+  "canteen_1": { "x": 0, "y": 200 },
+  "canteen_2": { "x": 250, "y": 200 },
+  "dorm": { "x": -150, "y": 400 },
+  "gym": { "x": 500, "y": 300 },
+  "admin_building": { "x": 150, "y": -150 },
+  "path_library_canteen_1": { "x": 0, "y": 100 },
+  "path_library_admin": { "x": 75, "y": -75 },
+  "path_library_teaching_a": { "x": 125, "y": 0 },
+  "path_canteen_1_canteen_2": { "x": 125, "y": 200 },
+  "path_dorm_canteen_2": { "x": 50, "y": 300 },
+  "path_teaching_a_teaching_b": { "x": 375, "y": 0 },
+  "path_teaching_b_gym": { "x": 500, "y": 150 },
+  "path_gym_canteen_2": { "x": 375, "y": 250 }
+}

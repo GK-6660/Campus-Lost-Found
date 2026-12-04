@@ -81,8 +81,8 @@ def test_register_same_request_id_once() -> None:
     assert conflict.value.fields[0].code == "unknown_enum"
 
 
-def test_login_failure_hides_which_field() -> None:
-    """学号或密码错误时登录失败，且不说明是哪一项错。"""
+def test_login_failure_distinguishes_unknown_student_and_bad_password() -> None:
+    """学号不存在和密码错误使用不同错误码，前端按语言显示。"""
     _register()
 
     with pytest.raises(Unauthenticated) as wrong_no:
@@ -90,9 +90,10 @@ def test_login_failure_hides_which_field() -> None:
     with pytest.raises(Unauthenticated) as wrong_pw:
         post_login(_login_body(password="wrong-password"), Response())
 
-    # 两种失败的提示语必须一字不差（API-AUTH-02），且不区分是哪一项
-    assert str(wrong_no.value) == str(wrong_pw.value)
-    assert str(wrong_no.value) == "学号或密码错误"
+    assert wrong_no.value.code == "student_not_registered"
+    assert wrong_pw.value.code == "invalid_credentials"
+    assert str(wrong_no.value) == "学号未注册或输入有误，请检查或先注册"
+    assert str(wrong_pw.value) == "学号或密码输入有误，请重新输入"
 
     # 都正确才登录成功
     user = post_login(_login_body(), Response())
@@ -240,6 +241,13 @@ def test_cookie_flags_and_value() -> None:
     assert len(value) >= 32
 
 
+def test_cookie_secure_flag_can_be_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """生产 HTTPS 下通过 CLF_COOKIE_SECURE=1 给 Cookie 加 Secure。"""
+    monkeypatch.setenv("CLF_COOKIE_SECURE", "1")
+    _, response = _register()
+    assert "Secure" in response.headers.getlist("set-cookie")[0]
+
+
 def test_replay_does_not_reissue_cookie() -> None:
     """幂等重放只返回第一次结果，不重发 Set-Cookie（对齐清单第 2 条选 A）。"""
     _, first_resp = _register()
@@ -253,6 +261,17 @@ def test_replay_does_not_reissue_cookie() -> None:
     post_login(_login_body(), replay_login)
     assert first_login.headers.getlist("set-cookie")
     assert not replay_login.headers.getlist("set-cookie")
+
+
+def test_seed_admin_can_sign_in_and_is_not_duplicated() -> None:
+    """启动种子只建一次，角色是 admin。"""
+    from app.auth import seed_admin
+
+    created = seed_admin("90000001", "管理员", "admin-pass")
+    assert created.role == "admin"
+    assert auth.login("90000001", "admin-pass").id == created.id
+    assert seed_admin("90000001", "别人", "other-pass").id == created.id
+    assert len(auth._users_by_no) == 1
 
 
 def test_require_admin_rejects_normal_user() -> None:

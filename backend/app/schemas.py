@@ -42,6 +42,18 @@ PlaceCode = Literal[
     "gym",
     "admin_building",
 ]
+# 固定路径代码只用于 found_place；中点坐标在 deploy/locations.json。
+PathCode = Literal[
+    "path_library_canteen_1",
+    "path_library_admin",
+    "path_library_teaching_a",
+    "path_canteen_1_canteen_2",
+    "path_dorm_canteen_2",
+    "path_teaching_a_teaching_b",
+    "path_teaching_b_gym",
+    "path_gym_canteen_2",
+]
+FoundPlaceCode = PlaceCode | PathCode
 DayPart = Literal["morning", "afternoon", "evening"]
 ItemType = Literal["lost", "found"]
 ItemStatus = Literal["draft", "open", "returned", "closed"]
@@ -92,7 +104,7 @@ class Item(BaseModel):
     day_part: DayPart | None
     visited_places: list[PlaceCode] | None
     places_ordered: bool | None
-    found_place: PlaceCode | None
+    found_place: FoundPlaceCode | None
     place_note: str | None
     subscribe_matches: bool | None
     image_id: str | None
@@ -108,7 +120,7 @@ class PublicItem(BaseModel):
     type: ItemType
     category: Category | None
     color: Color | None
-    place_code: PlaceCode | None
+    place_code: FoundPlaceCode | None
     place_note: str | None
     occurred_on: str | None
     day_part: DayPart | None
@@ -206,7 +218,7 @@ class ItemCreate(BaseModel):
     day_part: DayPart | None = None
     visited_places: list[PlaceCode] | None = None
     places_ordered: bool | None = None
-    found_place: PlaceCode | None = None
+    found_place: FoundPlaceCode | None = None
     place_note: str | None = Field(default=None, max_length=80)
     subscribe_matches: bool | None = None
     image_id: str | None = None
@@ -224,7 +236,7 @@ class ItemPatch(BaseModel):
     day_part: DayPart | None = None
     visited_places: list[PlaceCode] | None = None
     places_ordered: bool | None = None
-    found_place: PlaceCode | None = None
+    found_place: FoundPlaceCode | None = None
     place_note: str | None = Field(default=None, max_length=80)
     subscribe_matches: bool | None = None
     image_id: str | None = None

@@ -1,5 +1,6 @@
 """账号路由。E 实现会话 Cookie。"""
 
+import os
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, Response
@@ -13,10 +14,25 @@ from app.schemas import LoginBody, RegisterBody, User
 router = APIRouter(tags=["auth"])
 
 
+_SECURE_ENV = "CLF_COOKIE_SECURE"
+
+
+def _cookie_secure() -> bool:
+    """生产 HTTPS 设置 CLF_COOKIE_SECURE=1；本地 HTTP 默认关闭。"""
+    return os.environ.get(_SECURE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _issue_session(response: Response, user: User) -> None:
     """写入 Cookie clf_session：httponly、samesite=lax、path=/。value 用会话 id，不要用 user.id。"""
     session_id = start_session(user.id)
-    response.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite="lax", path="/")
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_id,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        secure=_cookie_secure(),
+    )
 
 
 @router.post("/auth/register", status_code=201)
@@ -49,7 +65,7 @@ def post_logout(
     if not clf_session:
         raise Unauthenticated()
     logout(clf_session)
-    response.delete_cookie(SESSION_COOKIE)
+    response.delete_cookie(SESSION_COOKIE, secure=_cookie_secure())
 
 
 @router.get("/auth/me")

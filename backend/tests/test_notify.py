@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from app import items, match, notify
+from app import files, items, match, notify
 from app.api.deps import require_user
 from app.errors import NotFound
 from app.main import app
@@ -18,6 +18,7 @@ def isolated_stores(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(items, "ITEMS", {})
     monkeypatch.setattr(items, "_SEQ", {})
     monkeypatch.setattr(match, "MATCHES", {})
+    monkeypatch.setattr(files, "MATCHES", {})
     monkeypatch.setattr(notify, "_NOTIFICATIONS", {})
     previous = app.dependency_overrides.copy()
     app.dependency_overrides.clear()
@@ -280,6 +281,7 @@ def test_closed_and_returned_candidates_disappear_without_changing_item_versions
     match.suppress_found(found.id)
     match.rematch_for_found(found.id)
     assert match.MATCHES == {}
+    assert files.MATCHES == {}
     assert match.list_matches(_user(), lost.id) == []
     assert len(notify.list_for("owner")[1]) == 1
 

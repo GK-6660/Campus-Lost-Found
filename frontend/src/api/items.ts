@@ -35,6 +35,14 @@ export function publishItem(
   });
 }
 
+export function deleteItem(id: string): Promise<void> {
+  return request<void>("/items/" + encodeURIComponent(id), { method: "DELETE" });
+}
+
+export function listItems(): Promise<Item[]> {
+  return request<{ items: Item[] }>("/items").then((body) => body.items);
+}
+
 export function confirmTags(
   id: string,
   version: number,

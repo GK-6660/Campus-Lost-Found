@@ -61,6 +61,7 @@ def _save_pair(lost: Item, found: Item) -> None:
         "发现新的候选物品",
         body,
     )
+    _mirror_pair(lost, found, MATCHES[key].id, result)
 
 
 def _rematch(item_id: str, expected_type: str) -> None:
@@ -80,6 +81,7 @@ def _rematch(item_id: str, expected_type: str) -> None:
                 keep.add((lost.id, found.id))
         for key in list(MATCHES):
             if item_id in key and key not in keep:
+                _drop_mirror(MATCHES[key].id)
                 del MATCHES[key]
 
 
@@ -146,4 +148,40 @@ def suppress_found(found_id: str) -> None:
     with _LOCK:
         for key in list(MATCHES):
             if key[1] == found_id:
+                _drop_mirror(MATCHES[key].id)
                 del MATCHES[key]
+
+
+def drop_for_item(item_id: str) -> None:
+    """删除这条失物或拾获相关的候选，不改其他物品的状态。"""
+    with _LOCK:
+        for key in list(MATCHES):
+            if item_id in key:
+                _drop_mirror(MATCHES[key].id)
+                del MATCHES[key]
+
+
+def _mirror_pair(lost: Item, found: Item, candidate_id: str, result: Score) -> None:
+    """把候选抄进 files.MATCHES。读图权限只查这张表，files 不能反过来调用匹配。"""
+    from app import files
+    from app.items import to_public_view
+
+    files.MATCHES[candidate_id] = Match(
+        id=candidate_id,
+        lost_item_id=lost.id,
+        found_item_id=found.id,
+        score=result.score,
+        score_max=result.score_max,
+        notify=(
+            result.score >= 60 and not result.hard_conflict and lost.subscribe_matches is True
+        ),
+        reasons=result.reasons,
+        conflicts=result.conflicts,
+        counterpart=to_public_view(found, found.found_place),
+    )
+
+
+def _drop_mirror(candidate_id: str) -> None:
+    from app import files
+
+    files.MATCHES.pop(candidate_id, None)

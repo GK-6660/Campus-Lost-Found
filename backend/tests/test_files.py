@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from app import files, items
+from app import files, items, match
 from app.api import files as api_files
 from app.api.deps import require_user
 from app.errors import NotFound
@@ -277,6 +277,18 @@ def test_only_uploader_can_attach_file_to_item() -> None:
     assert len(items.ITEMS) == 1
     with pytest.raises(NotFound):
         files.get_own_file("missing", OWNER.id)
+
+
+def test_real_match_lets_lost_owner_read_the_photo() -> None:
+    """匹配写入的候选表，就是读图权限用的那一张。"""
+    _, saved = _upload()
+    _item(OWNER, "found", saved["id"], found_place="library")
+    lost = _item(OTHER, "lost", visited_places=["library"])
+    match.rematch_for_lost(lost.id)
+    status, headers, raw = _call("GET", f"/api/v1/files/{saved['id']}", OTHER)
+    assert status == 200
+    assert headers["content-type"] == "image/png"
+    assert raw == PNG
 
 
 def test_lost_owner_can_read_image_in_own_candidate() -> None:

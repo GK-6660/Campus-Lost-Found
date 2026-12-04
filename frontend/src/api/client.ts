@@ -1,7 +1,7 @@
 /** 组 A。所有请求走这里，带 Cookie。path 是 `/auth/me` 这种，前面自动加 `/api/v1`。 */
 
 export type RequestOptions = {
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   form?: FormData;
 };
@@ -40,6 +40,10 @@ export class ApiError extends Error {
 /** 统一使用英文提示，不直接展示后端可能返回的中文 message。 */
 const errorMessages: Readonly<Record<string, string>> = {
   unauthenticated: "Authentication failed. Please sign in or check your credentials.",
+  student_not_registered:
+    "Student ID not registered or entered incorrectly. Please check it or sign up first.",
+  invalid_credentials: "Student ID or password is incorrect. Please try again.",
+  account_exists: "An account with this student ID already exists. Please log in directly.",
   forbidden: "You do not have permission to perform this action.",
   not_found: "The requested resource was not found.",
   version_conflict: "This item has been updated. Please refresh and try again.",

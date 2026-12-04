@@ -1,9 +1,16 @@
-import { useRef, useState } from "react";
-import { Alert, Button, Checkbox, ConfigProvider, Form, Input, Select, Space } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Card, Checkbox, DatePicker, Form, Input, Select, Space, Tag } from "antd";
+import { ArrowLeftOutlined } from "@ant-design/icons";
 import enUS from "antd/locale/en_US";
 import zhCN from "antd/locale/zh_CN";
+import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";
 import { ApiError, newRequestId, request } from "../api/client";
 import { createItem, publishItem, updateItem } from "../api/items";
+import CampusMapPicker from "../components/CampusMapPicker";
+import PageHeader from "../components/PageHeader";
+import { useLanguage } from "../i18n";
+import type { Language } from "../i18n";
 import type {
   Category,
   Color,
@@ -11,7 +18,6 @@ import type {
   Item,
   ItemCreate,
   ItemPatch,
-  PlaceCode,
 } from "../api/types";
 
 type LostFormValues = Pick<
@@ -51,6 +57,8 @@ type Props = {
   initialItem?: Item;
   /** 登录入口由集成页面决定，不在 B1 中约定路由。 */
   onLoginRequired?: () => void;
+  /** 返回我的物品。 */
+  onBack?: () => void;
 };
 
 const categoryOptions: { label: string; value: Category }[] = [
@@ -89,17 +97,6 @@ const dayPartOptions: { label: string; value: DayPart }[] = [
   { label: "晚上", value: "evening" },
 ];
 
-const placeOptions: { label: string; value: PlaceCode }[] = [
-  { label: "图书馆", value: "library" },
-  { label: "教学楼 A", value: "teaching_a" },
-  { label: "教学楼 B", value: "teaching_b" },
-  { label: "一食堂", value: "canteen_1" },
-  { label: "二食堂", value: "canteen_2" },
-  { label: "宿舍区", value: "dorm" },
-  { label: "体育馆", value: "gym" },
-  { label: "行政楼", value: "admin_building" },
-];
-
 const fieldLabels: Record<keyof DraftFields, string> = {
   category: "类别",
   color: "颜色",
@@ -111,8 +108,6 @@ const fieldLabels: Record<keyof DraftFields, string> = {
   places_ordered: "楼栋顺序设置",
   subscribe_matches: "通知设置",
 };
-
-type Language = "zh" | "en";
 
 // 只翻译界面文字；表单字段、枚举值和请求内容始终使用接口约定的值。
 const english: Record<string, string> = {
@@ -130,8 +125,9 @@ const english: Record<string, string> = {
   "物品描述（可选）": "Item description (optional)",
   丢失日期: "Date lost",
   丢失时段: "Time of day lost",
-  去过的楼: "Visited buildings",
+  去过的楼: "Buildings visited",
   按顺序去过的楼: "Buildings visited, in order",
+  按点击顺序作为当天路线: "Use the click order as the route",
   楼栋顺序设置: "Building order setting",
   通知设置: "Notification setting",
   耳机: "Earphones",
@@ -171,14 +167,12 @@ const english: Record<string, string> = {
   请选择类别: "Select a category",
   请选择颜色: "Select a color",
   例如物品的品牌名称: "Enter the item's brand",
-  补充物品的外观等信息: "Describe the item's appearance or other details",
+  "颜色、型号、特征等": "Color, model, features and so on",
   请选择时段: "Select a time of day",
   请依次选择去过的楼: "Select buildings in the order you visited them",
-  "请按经过的先后顺序依次选择，最多八栋。调整顺序时，请清空后重新选择。":
-    "Select up to eight buildings in the order you visited them. To change the order, clear the selection and select again.",
-  我按当天经过的先后顺序填写了这些楼:
-    "I listed these buildings in the order I visited them that day",
-  "有新的匹配候选时，接收站内通知": "Notify me on this site when there are new matches",
+  "按经过顺序选择，最多八栋。": "Select buildings in the order you visited them, up to eight.",
+  按当天经过顺序填写: "In the order I visited them that day",
+  有新候选时通知我: "Notify me when there is a new match",
   保存草稿: "Save draft",
   发布: "Publish",
   重试上次提交: "Retry last submission",
@@ -189,6 +183,7 @@ const english: Record<string, string> = {
   发布前请至少选择一栋去过的楼: "Select at least one visited building before publishing",
   "品牌最多填写 40 个字符": "Brand must be 40 characters or fewer",
   "物品描述最多填写 500 个字符": "Description must be 500 characters or fewer",
+  请选择日期: "Select date",
   "请选择有效日期，格式为 YYYY-MM-DD": "Select a valid date in YYYY-MM-DD format",
   请选择有效时段: "Select a valid time of day",
   最多选择八栋楼: "Select no more than eight buildings",
@@ -217,6 +212,13 @@ const english: Record<string, string> = {
     "The latest record has been loaded. Review it before continuing.",
   "此页面用于失物登记，请打开对应的拾获页面。":
     "This page is for lost items. Please open the found-item page for this record.",
+  返回我的物品: "Back to my items",
+  物品信息: "Item details",
+  时间与地点: "When and where",
+  通知: "Notifications",
+  新建: "New",
+  "发布前需填类别、日期、时段和至少一栋楼。":
+    "To publish: category, date, time of day and at least one building.",
 };
 
 // 服务端字段错误也使用同一组翻译，切换语言时保留并翻译已经显示的错误。
@@ -307,11 +309,10 @@ const rejectionCodes = [
   "found_already_returned",
 ];
 
-export default function LostFormPage({ initialItem, onLoginRequired }: Props) {
+export default function LostFormPage({ initialItem, onLoginRequired, onBack }: Props) {
   const [form] = Form.useForm<LostFormValues>();
-  const [language, setLanguage] = useState<Language>("zh");
-  const languageRef = useRef<Language>("zh");
-  const t = (text: string) => translate(text, languageRef.current);
+  const { language } = useLanguage();
+  const t = (text: string) => translate(text, language);
   const [item, setItem] = useState<Item | null>(initialItem ?? null);
   const itemRef = useRef<Item | null>(initialItem ?? null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
@@ -322,18 +323,19 @@ export default function LostFormPage({ initialItem, onLoginRequired }: Props) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const editable = item === null || (item.type === "lost" && item.status === "draft");
 
-  function changeLanguage(next: Language) {
-    languageRef.current = next;
-    setLanguage(next);
+  // 切换语言时只重写已经显示的错误，不触碰没有错误的字段。
+  useEffect(() => {
+    const fields = form.getFieldsError().filter((field) => field.errors.length > 0);
+    if (fields.length === 0) return;
     form.setFields(
-      form.getFieldsError().flatMap(({ name, errors }) => {
+      fields.flatMap(({ name, errors }) => {
         const field = name[0];
         return typeof field === "string" && isFieldName(field)
-          ? [{ name: field, errors: errors.map((error) => translate(error, next)) }]
+          ? [{ name: field, errors: errors.map((error) => translate(error, language)) }]
           : [];
       }),
     );
-  }
+  }, [form, language]);
 
   function localizedOptions<T extends string>(options: { label: string; value: T }[]) {
     return options.map((option) => ({ ...option, label: t(option.label) }));
@@ -452,7 +454,7 @@ export default function LostFormPage({ initialItem, onLoginRequired }: Props) {
         const values = await form.validateFields();
         const fields = toFields(values);
         if (intent === "publish") {
-          const errors = publishErrors(fields, languageRef.current);
+          const errors = publishErrors(fields, language);
           if (errors.length) {
             form.setFields(errors);
             form.scrollToField(errors[0].name);
@@ -495,7 +497,7 @@ export default function LostFormPage({ initialItem, onLoginRequired }: Props) {
 
       if (intent === "publish" && record.status !== "open") {
         if (record.status !== "draft") throw new Error("当前状态不能发布。");
-        const errors = publishErrors(toFields(record), languageRef.current);
+        const errors = publishErrors(toFields(record), language);
         if (errors.length) {
           form.setFields(errors);
           setNotice({
@@ -557,182 +559,236 @@ export default function LostFormPage({ initialItem, onLoginRequired }: Props) {
           closed: "已关闭",
         }[item.status];
 
+  const statusTone =
+    item === null
+      ? "default"
+      : item.status === "open"
+        ? "processing"
+        : item.status === "returned"
+          ? "success"
+          : "default";
+
   return (
-    <ConfigProvider locale={language === "zh" ? zhCN : enUS}>
-      <section lang={language === "zh" ? "zh-CN" : "en"}>
-        <Space style={{ marginBottom: 16 }}>
-          <span>语言language：</span>
-          <Select<Language>
-            aria-label="界面语言 / Interface language"
-            value={language}
-            onChange={changeLanguage}
-            options={[
-              { label: "中文", value: "zh" },
-              { label: "English", value: "en" },
-            ]}
-            style={{ minWidth: 120 }}
-          />
-        </Space>
-        <h1>{t("失物登记")}</h1>
-        {statusText && (
-          <p>
-            {t("当前状态")}：{t(statusText)}
-          </p>
-        )}
-        {item?.type === "found" && (
-          <Alert type="error" showIcon message={t("此页面用于失物登记，请打开对应的拾获页面。")} />
-        )}
-        {notice && (
-          <Alert
-            type={notice.type}
-            showIcon
-            message={t(notice.text)}
-            style={{ marginBottom: 16 }}
-          />
-        )}
-        {needsRefresh && (
-          <Button
-            onClick={refreshItem}
-            loading={busy === "refresh"}
-            disabled={busy !== null}
-            style={{ marginBottom: 16 }}
-          >
-            {t("刷新并载入服务器内容")}
-          </Button>
-        )}
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={{
-            ...toFields(initialItem ?? {}),
-            visited_places: initialItem?.visited_places ?? [],
-          }}
-          disabled={actionsDisabled}
-          onValuesChange={(changed: LostFormValues) => {
-            setNotice(null);
-            form.setFields(
-              Object.keys(changed)
-                .filter(isFieldName)
-                .map((name) => ({ name, errors: [] })),
-            );
-          }}
-        >
-          <Form.Item name="category" label={t("类别")}>
-            <Select<Category>
-              options={localizedOptions(categoryOptions)}
-              placeholder={t("请选择类别")}
-              allowClear
-            />
-          </Form.Item>
-          <Form.Item name="color" label={t("颜色")}>
-            <Select<Color>
-              options={localizedOptions(colorOptions)}
-              placeholder={t("请选择颜色")}
-              allowClear
-            />
-          </Form.Item>
-          <Form.Item
-            name="brand"
-            label={t("品牌（可选）")}
-            rules={[{ max: 40, message: t("品牌最多填写 40 个字符") }]}
-          >
-            <Input placeholder={t("例如物品的品牌名称")} maxLength={40} showCount />
-          </Form.Item>
-          <Form.Item
-            name="description"
-            label={t("物品描述（可选）")}
-            rules={[{ max: 500, message: t("物品描述最多填写 500 个字符") }]}
-          >
-            <Input.TextArea
-              placeholder={t("补充物品的外观等信息")}
-              rows={4}
-              maxLength={500}
-              showCount
-            />
-          </Form.Item>
-          <Form.Item
-            name="occurred_on"
-            label={t("丢失日期")}
-            rules={[
-              {
-                validator: (_, value: string | null | undefined) =>
-                  !value || isValidDate(value)
-                    ? Promise.resolve()
-                    : Promise.reject(new Error(t("请选择有效日期，格式为 YYYY-MM-DD"))),
-              },
-            ]}
-          >
-            <Input type="date" />
-          </Form.Item>
-          <Form.Item
-            name="day_part"
-            label={t("丢失时段")}
-            rules={[
-              {
-                type: "enum",
-                enum: dayPartOptions.map((option) => option.value),
-                message: t("请选择有效时段"),
-              },
-            ]}
-          >
-            <Select<DayPart>
-              options={localizedOptions(dayPartOptions)}
-              placeholder={t("请选择时段")}
-              allowClear
-            />
-          </Form.Item>
-          <Form.Item
-            name="visited_places"
-            label={t("按顺序去过的楼")}
-            extra={t("请按经过的先后顺序依次选择，最多八栋。调整顺序时，请清空后重新选择。")}
-            rules={[{ type: "array", max: 8, message: t("最多选择八栋楼") }]}
-          >
-            <Select<PlaceCode[]>
-              mode="multiple"
-              options={localizedOptions(placeOptions)}
-              maxCount={8}
-              placeholder={t("请依次选择去过的楼")}
-              allowClear
-            />
-          </Form.Item>
-          <Form.Item name="places_ordered" valuePropName="checked">
-            <Checkbox>{t("我按当天经过的先后顺序填写了这些楼")}</Checkbox>
-          </Form.Item>
-          <Form.Item name="subscribe_matches" valuePropName="checked">
-            <Checkbox>{t("有新的匹配候选时，接收站内通知")}</Checkbox>
-          </Form.Item>
-          <Form.Item>
-            <Space wrap>
-              <Button
-                htmlType="button"
-                onClick={() => void submit("save")}
-                loading={busy === "save"}
-                disabled={actionsDisabled}
-              >
-                {t("保存草稿")}
+    <section>
+      <PageHeader
+        title={t("失物登记")}
+        extra={
+          <Space wrap>
+            <Tag color={statusTone}>{item === null ? t("新建") : t(statusText ?? "新建")}</Tag>
+            {onBack && (
+              <Button icon={<ArrowLeftOutlined />} onClick={onBack}>
+                {t("返回我的物品")}
               </Button>
-              <Button
-                type="primary"
-                htmlType="button"
-                onClick={() => void submit("publish")}
-                loading={busy === "publish"}
-                disabled={actionsDisabled}
-              >
-                {t("发布")}
-              </Button>
-              {pending && (
-                <Button
-                  htmlType="button"
-                  onClick={() => void submit(pending.intent, true)}
-                  disabled={busy !== null}
+            )}
+          </Space>
+        }
+      />
+
+      {item?.type === "found" && (
+        <Alert
+          type="error"
+          showIcon
+          message={t("此页面用于失物登记，请打开对应的拾获页面。")}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {notice && (
+        <Alert
+          type={notice.type}
+          showIcon
+          message={t(notice.text)}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {needsRefresh && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t("物品已被更新，请载入最新记录并核对后再操作。刷新会替换当前填写内容。")}
+          action={
+            <Button
+              size="small"
+              onClick={refreshItem}
+              loading={busy === "refresh"}
+              disabled={busy !== null}
+            >
+              {t("刷新并载入服务器内容")}
+            </Button>
+          }
+          style={{ marginBottom: 16 }}
+        />
+      )}
+
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          ...toFields(initialItem ?? {}),
+          visited_places: initialItem?.visited_places ?? [],
+        }}
+        disabled={actionsDisabled}
+        onValuesChange={(changed: LostFormValues) => {
+          setNotice(null);
+          // Only touch fields that actually show an error; calling setFields on
+          // every keystroke makes rc-field-form's meta diff warn spuriously.
+          const invalid = new Set(
+            form.getFieldsError().flatMap((field) => (field.errors.length ? [field.name[0]] : [])),
+          );
+          const names = Object.keys(changed)
+            .filter(isFieldName)
+            .filter((name) => invalid.has(name));
+          if (names.length) {
+            form.setFields(names.map((name) => ({ name, errors: [] })));
+          }
+        }}
+      >
+        <div className="clf-form-layout">
+          <div className="clf-form-main">
+            <Card className="clf-section-card" title={t("物品信息")}>
+              <div className="clf-field-grid">
+                <Form.Item name="category" label={t("类别")}>
+                  <Select<Category>
+                    options={localizedOptions(categoryOptions)}
+                    placeholder={t("请选择类别")}
+                    allowClear
+                  />
+                </Form.Item>
+                <Form.Item name="color" label={t("颜色")}>
+                  <Select<Color>
+                    options={localizedOptions(colorOptions)}
+                    placeholder={t("请选择颜色")}
+                    allowClear
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="brand"
+                  label={t("品牌（可选）")}
+                  rules={[{ max: 40, message: t("品牌最多填写 40 个字符") }]}
                 >
-                  {t("重试上次提交")}
+                  <Input placeholder={t("例如物品的品牌名称")} maxLength={40} showCount />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="description"
+                  label={t("物品描述（可选）")}
+                  rules={[{ max: 500, message: t("物品描述最多填写 500 个字符") }]}
+                >
+                  <Input.TextArea
+                    placeholder={t("颜色、型号、特征等")}
+                    rows={4}
+                    maxLength={500}
+                    showCount
+                  />
+                </Form.Item>
+              </div>
+            </Card>
+
+            <Card className="clf-section-card" title={t("时间与地点")}>
+              <div className="clf-field-grid">
+                <Form.Item
+                  name="occurred_on"
+                  label={t("丢失日期")}
+                  getValueProps={(value: string | null) => ({
+                    value: value ? dayjs(value) : null,
+                  })}
+                  normalize={(value: Dayjs | null) =>
+                    value ? value.format("YYYY-MM-DD") : null
+                  }
+                  rules={[
+                    {
+                      validator: (_, value: string | null | undefined) =>
+                        !value || isValidDate(value)
+                          ? Promise.resolve()
+                          : Promise.reject(new Error(t("请选择有效日期，格式为 YYYY-MM-DD"))),
+                    },
+                  ]}
+                >
+                  <DatePicker
+                    format="YYYY-MM-DD"
+                    locale={language === "zh" ? zhCN.DatePicker : enUS.DatePicker}
+                    placeholder={t("请选择日期")}
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="day_part"
+                  label={t("丢失时段")}
+                  rules={[
+                    {
+                      type: "enum",
+                      enum: dayPartOptions.map((option) => option.value),
+                      message: t("请选择有效时段"),
+                    },
+                  ]}
+                >
+                  <Select<DayPart>
+                    options={localizedOptions(dayPartOptions)}
+                    placeholder={t("请选择时段")}
+                    allowClear
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="visited_places"
+                  label={t("去过的楼")}
+                  rules={[{ type: "array", max: 8, message: t("最多选择八栋楼") }]}
+                >
+                  <CampusMapPicker mode="multiple" disabled={actionsDisabled} />
+                </Form.Item>
+                <Form.Item className="clf-field-wide" name="places_ordered" valuePropName="checked">
+                  <Checkbox>{t("按点击顺序作为当天路线")}</Checkbox>
+                </Form.Item>
+              </div>
+            </Card>
+
+            <Card className="clf-section-card" title={t("通知")}>
+              <Form.Item name="subscribe_matches" valuePropName="checked" style={{ marginBottom: 0 }}>
+                <Checkbox>{t("有新候选时通知我")}</Checkbox>
+              </Form.Item>
+            </Card>
+          </div>
+
+          <aside className="clf-form-aside">
+            <Card className="clf-section-card" title={t("发布")}>
+              <p className="clf-hint" style={{ marginBottom: 14 }}>
+                {t("发布前需填类别、日期、时段和至少一栋楼。")}
+              </p>
+              <Space direction="vertical" size={10} style={{ width: "100%" }}>
+                <Button
+                  type="primary"
+                  block
+                  htmlType="button"
+                  onClick={() => void submit("publish")}
+                  loading={busy === "publish"}
+                  disabled={actionsDisabled}
+                >
+                  {t("发布")}
                 </Button>
-              )}
-            </Space>
-          </Form.Item>
-        </Form>
-      </section>
-    </ConfigProvider>
+                <Button
+                  block
+                  htmlType="button"
+                  onClick={() => void submit("save")}
+                  loading={busy === "save"}
+                  disabled={actionsDisabled}
+                >
+                  {t("保存草稿")}
+                </Button>
+                {pending && (
+                  <Button
+                    block
+                    htmlType="button"
+                    onClick={() => void submit(pending.intent, true)}
+                    disabled={busy !== null}
+                  >
+                    {t("重试上次提交")}
+                  </Button>
+                )}
+              </Space>
+            </Card>
+          </aside>
+        </div>
+      </Form>
+    </section>
   );
 }

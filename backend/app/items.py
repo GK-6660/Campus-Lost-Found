@@ -120,6 +120,18 @@ def _publish_fields(item: Item) -> list[FieldError]:
     return fields
 
 
+
+def _queue_found_image(item: Item) -> None:
+    """拾获草稿刚配上图片、标签还没确认时，立刻识别类别和颜色。"""
+    if item.type != "found" or item.status != "draft" or not item.image_id:
+        return
+    if _labels_confirmed(item):
+        return
+    job = extract.enqueue(item)
+    if job is not None:
+        item.job_id = job.id
+
+
 def create_item(owner: User, payload: ItemCreate) -> Item:
     fields: list[FieldError] = []
     _check_day_field(payload.occurred_on, fields)
@@ -163,6 +175,7 @@ def create_item(owner: User, payload: ItemCreate) -> Item:
 
     ITEMS[item.id] = item
     _SEQ[item.id] = next(_SEQ_COUNTER)
+    _queue_found_image(item)
     return item
 
 
@@ -219,6 +232,7 @@ def update_item(owner: User, item_id: str, version: int, patch: ItemPatch) -> It
         item.place_note = None if is_lost else patch.place_note
     if "subscribe_matches" in touched:
         item.subscribe_matches = (patch.subscribe_matches is not False) if is_lost else None
+    previous_image = item.image_id
     if "image_id" in touched:
         item.image_id = patch.image_id
 
@@ -232,6 +246,8 @@ def update_item(owner: User, item_id: str, version: int, patch: ItemPatch) -> It
     if item.status == "open" and _labels_confirmed(item):
         if patch.confirm_tags or tags_touched:
             match.on_tags_confirmed(item)
+    if item.image_id and item.image_id != previous_image:
+        _queue_found_image(item)
     return item
 
 
@@ -268,6 +284,31 @@ def close_item(owner: User, item_id: str, version: int) -> Item:
 
     mark_closed(item)
     return item
+
+
+def delete_item(owner: User, item_id: str) -> None:
+    """主人删除自己的失物或拾获。草稿、进行中、已找回、已关闭都可以删。"""
+    item = _get(item_id)
+    if item.owner_id != owner.id:
+        raise NotFound("没有这条物品")
+
+    from app.claims import drop_for_item as drop_claims
+    from app.extract import drop_for_item as drop_jobs
+    from app.files import FILES
+    from app.match import drop_for_item as drop_matches
+    from app.notify import drop_for_item as drop_notices
+    from app.reports import drop_for_item as drop_reports
+
+    drop_matches(item_id)
+    drop_claims(item_id)
+    drop_reports(item_id)
+    drop_jobs(item_id)
+    drop_notices(item_id)
+    image_id = item.image_id
+    del ITEMS[item_id]
+    _SEQ.pop(item_id, None)
+    if image_id is not None and all(other.image_id != image_id for other in ITEMS.values()):
+        FILES.pop(image_id, None)
 
 
 def list_mine(owner: User, item_type: ItemType | None, status: ItemStatus | None) -> list[Item]:

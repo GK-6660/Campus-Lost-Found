@@ -1,5 +1,6 @@
 """F。打分。不访问数据库。"""
 
+from app import scoring
 from app.schemas import Item
 from app.scoring import (
     score_brand,
@@ -44,6 +45,14 @@ def test_found_place_in_visited_places_gets_full_points() -> None:
     result = score_place("library", ["library", "gym"], ordered=True)
 
     assert result.points == 15
+    assert "图书馆" in result.text
+
+
+def test_path_place_uses_its_midpoint() -> None:
+    # 图书馆 (0,0) 与行政楼 (150,-150) 的中点 (75,-75)，到图书馆约 106 米。
+    result = score_place("path_library_admin", ["library", "canteen_1"], ordered=True)
+
+    assert result.points == 13
     assert "图书馆" in result.text
 
 
@@ -158,10 +167,9 @@ def test_unknown_color_does_not_score() -> None:
         assert result.conflict is False
 
 
-def test_missing_or_different_place_does_not_conflict() -> None:
-    """缺少坐标时，不同楼或缺地点得 0 分，不产生硬冲突。"""
+def test_missing_place_does_not_conflict() -> None:
+    """缺地点或路线时得 0 分，不产生硬冲突。"""
     for found_place, visited_places in [
-        ("gym", ["library"]),
         ("library", []),
         ("library", None),
         (None, ["library"]),
@@ -170,6 +178,65 @@ def test_missing_or_different_place_does_not_conflict() -> None:
 
         assert result.points == 0
         assert result.conflict is False
+
+
+def test_different_place_uses_distance_without_conflict() -> None:
+    """不同楼按距离得分，地点不符合不得否决整条候选。"""
+    result = score_place("gym", ["library"], ordered=False)
+
+    assert 0 < result.points < 15
+    assert result.conflict is False
+    assert "米" in result.text
+
+
+def test_ordered_route_uses_segment_distance(monkeypatch) -> None:
+    """有序且不少于两栋时，靠近路线中段比只算楼栋中心更近。"""
+    monkeypatch.setattr(
+        scoring,
+        "LOCATIONS",
+        {
+            "library": (0.0, 0.0),
+            "teaching_b": (500.0, 0.0),
+            "canteen_2": (250.0, 200.0),
+        },
+    )
+
+    ordered = score_place("canteen_2", ["library", "teaching_b"], ordered=True)
+    unordered = score_place("canteen_2", ["library", "teaching_b"], ordered=False)
+
+    assert ordered.points == 11
+    assert "沿途距离约 200 米" in ordered.text
+    assert unordered.points == 9
+    assert "米" in unordered.text
+    assert ordered.points > unordered.points
+
+
+def test_place_score_is_zero_at_eight_hundred_meters(monkeypatch) -> None:
+    """距离不少于 800 米时地点分为 0，但仍是普通理由，不是冲突。"""
+    monkeypatch.setattr(
+        scoring,
+        "LOCATIONS",
+        {"library": (0.0, 0.0), "gym": (800.0, 0.0)},
+    )
+
+    result = score_place("gym", ["library"], ordered=False)
+
+    assert result.points == 0
+    assert result.conflict is False
+    assert "800 米" in result.text
+
+
+def test_missing_coordinates_fall_back_to_building_list(monkeypatch) -> None:
+    """坐标缺失时，拾获楼在失主选过的楼里记满分，否则记 0。"""
+    monkeypatch.setattr(scoring, "LOCATIONS", {})
+
+    same = score_place("library", ["library"], ordered=False)
+    other = score_place("gym", ["library"], ordered=False)
+
+    assert same.points == 15
+    assert "图书馆" in same.text
+    assert other.points == 0
+    assert other.conflict is False
 
 
 def test_missing_or_different_brand_does_not_score() -> None:
@@ -264,12 +331,13 @@ def test_partial_match_uses_correct_item_fields() -> None:
     assert points == {
         "category": 40,
         "color": 0,
-        "place": 0,
+        # 拾获楼与失主去过的楼不同，但坐标距离在 800 米内，仍按公式得分。
+        "place": 4,
         "time": 0,
         "brand": 0,
         "keyword": 0,
     }
-    assert result.score == 40
+    assert result.score == 44
     assert result.hard_conflict is False
     assert result.conflicts == []
 

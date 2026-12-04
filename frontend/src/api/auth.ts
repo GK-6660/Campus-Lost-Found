@@ -8,6 +8,19 @@ export function loadMe(): Promise<User> {
   return request<User>("/auth/me");
 }
 
+/** 注册成功后服务端写入会话 Cookie，角色固定为 user。 */
+export function register(
+  studentNo: string,
+  nickname: string,
+  password: string,
+  requestId: string = newRequestId(),
+): Promise<User> {
+  return request<User>("/auth/register", {
+    method: "POST",
+    body: { student_no: studentNo, nickname, password, request_id: requestId },
+  });
+}
+
 /**
  * 登录成功返回用户，Cookie 由浏览器管理；失败异常交给调用方处理。
  * 默认生成新请求编号。若调用方需要重试，须在首次调用前生成编号并在重试时复用。
@@ -22,4 +35,9 @@ export function login(
     method: "POST",
     body: { student_no: studentNo, password, request_id: requestId },
   });
+}
+
+/** 退出并删除会话 Cookie。 */
+export function logout(): Promise<void> {
+  return request<void>("/auth/logout", { method: "POST" });
 }

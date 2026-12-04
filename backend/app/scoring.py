@@ -1,9 +1,17 @@
 """纯打分。F 实现。不读数据库，不写数据库。公式见 docs/软件设计说明书.md 第 5.7 节。"""
 
+import json
 import re
 from datetime import date
+from math import hypot
+from pathlib import Path
 
 from app.schemas import Item, Reason, Score, ScorePart
+
+# 楼栋中心点坐标放在仓库根目录的 deploy/locations.json，只供地点打分使用。
+LOCATIONS_FILE = Path(__file__).resolve().parents[2] / "deploy" / "locations.json"
+PLACE_SCORE_MAX = 15
+PLACE_DISTANCE_LIMIT_METERS = 800.0
 
 CATEGORY_NAMES = {
     "earphones": "耳机",
@@ -42,7 +50,64 @@ PLACE_NAMES = {
     "dorm": "宿舍区",
     "gym": "体育馆",
     "admin_building": "行政楼",
+    "path_library_canteen_1": "图书馆与一食堂之间的路上",
+    "path_library_admin": "图书馆与行政楼之间的路上",
+    "path_library_teaching_a": "图书馆与教学楼 A 之间的路上",
+    "path_canteen_1_canteen_2": "一食堂与二食堂之间的路上",
+    "path_dorm_canteen_2": "宿舍区与二食堂之间的路上",
+    "path_teaching_a_teaching_b": "教学楼 A 与教学楼 B 之间的路上",
+    "path_teaching_b_gym": "教学楼 B 与体育馆之间的路上",
+    "path_gym_canteen_2": "体育馆与二食堂之间的路上",
 }
+
+
+def _load_locations() -> dict[str, tuple[float, float]]:
+    """读取楼栋中心点。文件缺失或格式不对时按「坐标缺失」处理，不让打分失败。"""
+    try:
+        raw = json.loads(LOCATIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    locations: dict[str, tuple[float, float]] = {}
+    for code, point in raw.items():
+        if not isinstance(code, str) or not isinstance(point, dict):
+            continue
+        x, y = point.get("x"), point.get("y")
+        if (
+            isinstance(x, int | float)
+            and not isinstance(x, bool)
+            and isinstance(y, int | float)
+            and not isinstance(y, bool)
+        ):
+            locations[code] = (float(x), float(y))
+    return locations
+
+
+LOCATIONS: dict[str, tuple[float, float]] = _load_locations()
+
+
+def _point_distance(
+    point: tuple[float, float], other: tuple[float, float]
+) -> float:
+    return hypot(point[0] - other[0], point[1] - other[1])
+
+
+def _segment_distance(
+    point: tuple[float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+) -> float:
+    """点到线段的最短距离。"""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    if dx == 0 and dy == 0:
+        return _point_distance(point, start)
+    projection = (
+        (point[0] - start[0]) * dx + (point[1] - start[1]) * dy
+    ) / (dx * dx + dy * dy)
+    ratio = max(0.0, min(1.0, projection))
+    closest = (start[0] + ratio * dx, start[1] + ratio * dy)
+    return _point_distance(point, closest)
 
 
 def _known(value: str | None) -> bool:
@@ -78,13 +143,55 @@ def score_place(
     visited_places: list[str] | None,
     ordered: bool | None,
 ) -> ScorePart:
-    del ordered  # 缺少坐标时，是否有序不影响设计书规定的回退规则。
+    """按楼栋中心点计算距离。有序且不少于两栋时，再考虑整段路线。"""
     if not found_place or not visited_places:
         return ScorePart(points=0, text="地点信息不足")
+
+    name = PLACE_NAMES.get(found_place, found_place)
     if found_place in visited_places:
-        name = PLACE_NAMES.get(found_place, found_place)
-        return ScorePart(points=15, text=f"出现在你去过的{name}")
-    return ScorePart(points=0, text="拾获地点不在所选楼栋中")
+        return ScorePart(points=PLACE_SCORE_MAX, text=f"出现在你去过的{name}")
+
+    found = LOCATIONS.get(found_place)
+    stops = [LOCATIONS.get(code) for code in visited_places]
+    if found is None or any(stop is None for stop in stops):
+        # 5.7 的回退规则：缺坐标时只看楼栋是否在失主选过的列表里。
+        return ScorePart(points=0, text="缺少楼栋坐标，无法计算距离")
+
+    points_with_coords = [stop for stop in stops if stop is not None]
+    best_distance = _point_distance(found, points_with_coords[0])
+    best_index = 0
+    best_kind = "stop"
+    for index, stop in enumerate(points_with_coords[1:], start=1):
+        distance = _point_distance(found, stop)
+        if distance < best_distance:
+            best_distance = distance
+            best_index = index
+            best_kind = "stop"
+
+    if ordered and len(points_with_coords) >= 2:
+        for index in range(len(points_with_coords) - 1):
+            distance = _segment_distance(
+                found, points_with_coords[index], points_with_coords[index + 1]
+            )
+            if distance < best_distance:
+                best_distance = distance
+                best_index = index
+                best_kind = "route"
+
+    meters = round(best_distance)
+    if best_distance >= PLACE_DISTANCE_LIMIT_METERS:
+        return ScorePart(points=0, text=f"地点相距约 {meters} 米，不计分")
+
+    points = round(PLACE_SCORE_MAX * (1 - best_distance / PLACE_DISTANCE_LIMIT_METERS))
+    if best_kind == "route":
+        if points == PLACE_SCORE_MAX:
+            return ScorePart(points=points, text="出现在你去过的路线上")
+        return ScorePart(points=points, text=f"沿途距离约 {meters} 米")
+
+    stop_name = PLACE_NAMES.get(
+        visited_places[best_index], visited_places[best_index]
+    )
+    return ScorePart(points=points, text=f"距你去过的{stop_name}约 {meters} 米")
 
 
 def score_time(lost_on: str | None, found_on: str | None) -> ScorePart:

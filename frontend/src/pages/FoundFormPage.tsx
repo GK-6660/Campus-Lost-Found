@@ -1,21 +1,26 @@
 /** B2：拾获登记。在浏览器里涂黑照片，只上传涂黑图，然后轮询识别进度。 */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { ChangeEvent, DragEvent, PointerEvent as ReactPointerEvent } from "react";
 import {
   Alert,
   Button,
   Card,
   Checkbox,
-  ConfigProvider,
+  DatePicker,
   Form,
   Input,
   Select,
   Space,
   Spin,
+  Tag,
   Typography,
 } from "antd";
+import { ArrowLeftOutlined, PictureOutlined } from "@ant-design/icons";
+import enUS from "antd/locale/en_US";
 import zhCN from "antd/locale/zh_CN";
+import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";
 
 import { ApiError, newRequestId, request } from "../api/client";
 import { uploadFile } from "../api/files";
@@ -28,12 +33,22 @@ import type {
   Item,
   ItemCreate,
   ItemPatch,
-  ItemStatus,
   JobStatus,
-  PlaceCode,
 } from "../api/types";
+import CampusMapPicker from "../components/CampusMapPicker";
+import PageHeader from "../components/PageHeader";
 import { redactImage } from "../features/redact";
 import type { Stroke } from "../features/redact";
+import { translate, useLanguage } from "../i18n";
+import {
+  categoryLabels,
+  categoryOrder,
+  colorLabels,
+  colorOrder,
+  dayPartLabels,
+  dayPartOrder,
+  statusLabels,
+} from "../labels";
 
 type FoundFormValues = Pick<
   ItemPatch,
@@ -78,54 +93,9 @@ type Props = {
   initialItem?: Item;
   /** 登录入口由集成页面决定，不在 B2 中约定路由。 */
   onLoginRequired?: () => void;
+  /** 返回我的物品。 */
+  onBack?: () => void;
 };
-
-const categoryOptions: { label: string; value: Category }[] = [
-  { label: "耳机", value: "earphones" },
-  { label: "校园卡", value: "campus_card" },
-  { label: "钥匙", value: "keys" },
-  { label: "水杯", value: "bottle" },
-  { label: "书", value: "book" },
-  { label: "衣物", value: "clothing" },
-  { label: "电子产品", value: "electronics" },
-  { label: "伞", value: "umbrella" },
-  { label: "包", value: "bag" },
-  { label: "其他", value: "other" },
-  { label: "未知", value: "unknown" },
-];
-
-const colorOptions: { label: string; value: Color }[] = [
-  { label: "黑", value: "black" },
-  { label: "白", value: "white" },
-  { label: "灰", value: "gray" },
-  { label: "红", value: "red" },
-  { label: "橙", value: "orange" },
-  { label: "黄", value: "yellow" },
-  { label: "绿", value: "green" },
-  { label: "蓝", value: "blue" },
-  { label: "紫", value: "purple" },
-  { label: "粉", value: "pink" },
-  { label: "棕", value: "brown" },
-  { label: "多色", value: "multi" },
-  { label: "未知", value: "unknown" },
-];
-
-const dayPartOptions: { label: string; value: DayPart }[] = [
-  { label: "上午", value: "morning" },
-  { label: "下午", value: "afternoon" },
-  { label: "晚上", value: "evening" },
-];
-
-const placeOptions: { label: string; value: PlaceCode }[] = [
-  { label: "图书馆", value: "library" },
-  { label: "教学楼 A", value: "teaching_a" },
-  { label: "教学楼 B", value: "teaching_b" },
-  { label: "一食堂", value: "canteen_1" },
-  { label: "二食堂", value: "canteen_2" },
-  { label: "宿舍区", value: "dorm" },
-  { label: "体育馆", value: "gym" },
-  { label: "行政楼", value: "admin_building" },
-];
 
 const fieldLabels: Record<keyof DraftFields, string> = {
   category: "类别",
@@ -138,12 +108,104 @@ const fieldLabels: Record<keyof DraftFields, string> = {
   place_note: "补充位置",
 };
 
-const statusLabels: Record<ItemStatus, string> = {
-  draft: "草稿",
-  open: "已发布",
-  returned: "已找回",
-  closed: "已关闭",
+const english: Record<string, string> = {
+  拾获登记: "Report a found item",
+  当前状态: "Current status",
+  新建: "New",
+  类别: "Category",
+  颜色: "Color",
+  品牌: "Brand",
+  "品牌（可选）": "Brand (optional)",
+  物品描述: "Item description",
+  "物品描述（可选）": "Item description (optional)",
+  拾获日期: "Date found",
+  拾获时段: "Time of day found",
+  拾获地点: "Found at",
+  补充位置: "Location note",
+  "补充位置（可选）": "Location note (optional)",
+  返回我的物品: "Back to my items",
+  "此页面用于拾获登记，请打开对应的失物页面。":
+    "This page is for found items. Please open the lost-item page for this record.",
+  "第一步：拍照并涂黑": "Step 1: Photo and redaction",
+  "第二步：填写拾获信息": "Step 2: Found-item details",
+  选择照片: "Choose a photo",
+  "点击或拖拽照片到这里": "Click or drop a photo here",
+  "支持 JPEG、PNG、WebP，最大 5MB": "JPEG, PNG or WebP, up to 5MB",
+  撤销上一笔: "Undo last mark",
+  清空涂黑: "Clear marks",
+  待涂黑的拾获照片: "Found-item photo to redact",
+  涂黑区域: "Redaction area",
+  "拖动鼠标涂黑敏感信息。": "Drag to cover sensitive details.",
+  照片不含需要遮挡的敏感信息: "This photo has nothing sensitive to hide",
+  涂黑并上传: "Redact and upload",
+  涂黑图预览: "Redacted preview",
+  涂黑后的拾获照片: "Redacted found-item photo",
+  下载涂黑图: "Download redacted image",
+  重新上传: "Upload again",
+  "涂黑图已上传。": "Redacted image uploaded.",
+  可稍后手填: "You can fill this in later",
+  请选择时段: "Select a time of day",
+  选择所在楼栋: "Select the building",
+  "例如：二楼靠窗": "e.g. by the window",
+  例如物品的品牌名称: "Enter the item's brand",
+  "颜色、型号、特征等": "Color, model, features and so on",
+  "先涂黑姓名、学号、图案、码数和序列号，再上传。原图不会上传。":
+    "Cover names, student numbers, patterns, sizes and serial numbers before uploading. The original is not uploaded.",
+  保存草稿: "Save draft",
+  发布: "Publish",
+  确认类别和颜色: "Confirm category and color",
+  重试上次提交: "Retry last submission",
+  刷新并载入服务器内容: "Reload the latest record",
+  "发布前需填日期、时段和地点。": "To publish: date, time of day and place.",
+  "只支持 JPEG、PNG 或 WebP 图片。": "Only JPEG, PNG or WebP images are supported.",
+  "图片不能超过 5MB。": "The image must be 5MB or smaller.",
+  "请检查表单中标出的字段。": "Please check the highlighted fields.",
+  "提交结果尚未确认，请点击“重试上次提交”。":
+    'The submission result is uncertain. Click "Retry last submission".',
+  "操作失败，请稍后再试。": "The action failed. Please try again later.",
+  "物品已被更新，请载入最新记录并核对后再操作。":
+    "This item changed. Reload the latest record and review it before continuing.",
+  "提交字段不符合要求，请检查并修改。":
+    "Some fields are invalid. Please check and correct them.",
+  "请先登录，再继续操作。": "Please sign in before continuing.",
+  "没有权限进行此操作。": "You do not have permission to perform this action.",
+  "未找到该物品。": "The item was not found.",
+  "该拾获物品已归还。": "This found item has already been returned.",
+  "请求失败，请稍后再试。": "The request failed. Please try again later.",
+  "没有待提交的操作。": "There is no pending submission.",
+  "尚未保存草稿。": "The draft has not been saved yet.",
+  "当前状态不能发布。": "This item cannot be published in its current state.",
+  "草稿已保存，但还不能发布。": "Draft saved, but it is not ready to publish.",
+  "请先选择类别和颜色。": "Select a category and color first.",
+  "已确认，开始匹配。": "Confirmed. Matching has started.",
+  "已载入最新记录。": "Latest record loaded.",
+  "拾获信息已发布。": "Your found item has been published.",
+  "草稿已保存。": "Draft saved.",
+  "发布前请填写拾获日期、时段和拾获地点。":
+    "Before publishing, fill in the date, time of day and place found.",
+  "发布前请选择拾获日期": "Select the date found before publishing",
+  "发布前请选择拾获时段": "Select the time of day found before publishing",
+  "发布前请选择拾获地点": "Select where you found it before publishing",
+  请选择日期: "Select date",
+  "请选择有效日期，格式为 YYYY-MM-DD": "Select a valid date in YYYY-MM-DD format",
+  请选择有效时段: "Select a valid time of day",
+  "补充位置最多填写 80 个字符": "Location note must be 80 characters or fewer",
+  "品牌最多填写 40 个字符": "Brand must be 40 characters or fewer",
+  "物品描述最多填写 500 个字符": "Description must be 500 characters or fewer",
+  "请先在照片上拖动鼠标，涂黑姓名、学号等敏感信息。":
+    "Drag on the photo first to cover names, student numbers and other sensitive details.",
+  "正在识别类别和颜色…": "Recognizing the category and color…",
+  "识别完成，请核对后确认。": "Recognition finished. Check it, then confirm.",
+  "识别超时，请手动填写后确认。": "Recognition timed out. Fill it in manually, then confirm.",
+  "没有识别模型，请手动填写后确认。":
+    "No recognition model is available. Fill it in manually, then confirm.",
 };
+
+for (const label of Object.values(fieldLabels)) {
+  english[label + "不能为空"] = english[label] + " is required";
+  english[label + "超过允许的长度或数量"] = english[label] + " exceeds the length or count limit";
+  english[label + "的内容不合法"] = english[label] + " is invalid";
+}
 
 const rejectionCodes = [
   "unauthenticated",
@@ -167,13 +229,13 @@ function toFields(values: FoundFormValues): DraftFields {
     category:
       values.category == null
         ? null
-        : categoryOptions.some((option) => option.value === values.category)
+        : categoryOrder.includes(values.category)
           ? values.category
           : "unknown",
     color:
       values.color == null
         ? null
-        : colorOptions.some((option) => option.value === values.color)
+        : colorOrder.includes(values.color)
           ? values.color
           : "unknown",
     brand: values.brand?.trim() || null,
@@ -246,8 +308,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
+export default function FoundFormPage({ initialItem, onLoginRequired, onBack }: Props) {
   const [form] = Form.useForm<FoundFormValues>();
+  const { language } = useLanguage();
+  const t = (text: string) => translate(text, language, english);
   const [item, setItem] = useState<Item | null>(initialItem ?? null);
   const itemRef = useRef<Item | null>(initialItem ?? null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
@@ -262,6 +326,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [draftRect, setDraftRect] = useState<Rect | null>(null);
   const [display, setDisplay] = useState({ width: 0, height: 0 });
+  const [dragging, setDragging] = useState(false);
   const [noSensitive, setNoSensitive] = useState(false);
   const [job, setJob] = useState<{
     status: JobStatus;
@@ -400,10 +465,8 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
     setNotice({ type: "error", text: errorText[error.code] ?? "请求失败，请稍后再试。" });
   }
 
-  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0] ?? null;
-    event.target.value = "";
-    if (!file || !canEditDetails) return;
+  function applyFile(file: File) {
+    if (!canEditDetails) return;
     if (!imageTypes.has(file.type)) {
       setNotice({ type: "error", text: "只支持 JPEG、PNG 或 WebP 图片。" });
       return;
@@ -424,6 +487,19 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
     setNoSensitive(false);
     setJob(null);
     setNotice(null);
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    if (file) applyFile(file);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) applyFile(file);
   }
 
   function pointerPosition(event: ReactPointerEvent<HTMLCanvasElement>) {
@@ -519,7 +595,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
       const id = await uploadFile(blob);
       if (!mountedRef.current) return;
       setImageId(id);
-      setNotice({ type: "success", text: "涂黑图已上传，请继续填写拾获信息。" });
+      setNotice({ type: "success", text: "涂黑图已上传。" });
     } catch (error) {
       handleError(error);
     } finally {
@@ -537,7 +613,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
       const id = await uploadFile(redacted.blob);
       if (!mountedRef.current) return;
       setImageId(id);
-      setNotice({ type: "success", text: "涂黑图已上传，请继续填写拾获信息。" });
+      setNotice({ type: "success", text: "涂黑图已上传。" });
     } catch (error) {
       handleError(error);
     } finally {
@@ -676,7 +752,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
         const errors = publishErrors(toFields(record));
         if (errors.length) {
           form.setFields(errors);
-          setNotice({ type: "error", text: "草稿已保存，但发布所需的信息尚未完整。" });
+          setNotice({ type: "error", text: "草稿已保存，但还不能发布。" });
           return;
         }
         rememberPending({
@@ -719,7 +795,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
         const category = values.category;
         const color = values.color;
         if (!category || !color) {
-          setNotice({ type: "error", text: "请先选择类别和颜色，再确认。" });
+          setNotice({ type: "error", text: "请先选择类别和颜色。" });
           return;
         }
         rememberPending({
@@ -735,7 +811,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
       await sendPending();
       // 确认后清除识别失败的提示，避免与“已确认”状态矛盾。
       setJob(null);
-      setNotice({ type: "success", text: "类别和颜色已确认，系统开始匹配。" });
+      setNotice({ type: "success", text: "已确认，开始匹配。" });
     } catch (error) {
       handleError(error);
     } finally {
@@ -754,7 +830,7 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
       form.setFieldsValue(formValuesFrom(toFields(latest)));
       setImageId(latest.image_id ?? null);
       setNeedsRefresh(false);
-      setNotice({ type: "success", text: "已载入最新记录，请核对后再操作。" });
+      setNotice({ type: "success", text: "已载入最新记录。" });
     } catch (error) {
       handleError(error);
     } finally {
@@ -767,360 +843,458 @@ export default function FoundFormPage({ initialItem, onLoginRequired }: Props) {
     job === null
       ? null
       : job.status === "processing"
-        ? { type: "info" as const, text: "正在识别类别和颜色，请稍候…" }
+        ? { type: "info" as const, text: "正在识别类别和颜色…" }
         : job.status === "succeeded"
-          ? { type: "success" as const, text: "识别完成，请核对类别和颜色后点击确认。" }
+          ? { type: "success" as const, text: "识别完成，请核对后确认。" }
           : {
               type: "warning" as const,
               text:
                 job.errorCode === "timeout"
-                  ? "识别超时，请手动填写类别和颜色后点击确认。"
-                  : "当前没有可用的识别模型，请手动填写类别和颜色后点击确认。",
+                  ? "识别超时，请手动填写后确认。"
+                  : "没有识别模型，请手动填写后确认。",
             };
 
-  return (
-    <ConfigProvider locale={zhCN}>
-      <section style={{ maxWidth: 720, margin: "0 auto" }}>
-        <Typography.Title level={2}>拾获登记</Typography.Title>
-        {item !== null && (
-          <Typography.Paragraph>当前状态：{statusLabels[item.status]}</Typography.Paragraph>
-        )}
-        {wrongType && (
-          <Alert
-            type="error"
-            showIcon
-            message="此页面用于拾获登记，请打开对应的失物页面。"
-            style={{ marginBottom: 16 }}
-          />
-        )}
-        {notice !== null && (
-          <Alert type={notice.type} showIcon message={notice.text} style={{ marginBottom: 16 }} />
-        )}
+  const statusTone =
+    item === null
+      ? "default"
+      : item.status === "open"
+        ? "processing"
+        : item.status === "returned"
+          ? "success"
+          : "default";
 
-        <Card title="第一步：拍照并涂黑" style={{ marginBottom: 16 }}>
-          <Alert
-            type="warning"
-            showIcon
-            message="涂黑前请遮挡姓名、学号、独特图案、码数和序列号（校园卡、书、衣物、电子产品尤其注意）。原图不会上传，导出涂黑图后会立即从页面丢弃。"
-            style={{ marginBottom: 16 }}
-          />
+  return (
+    <section>
+      <PageHeader
+        title={t("拾获登记")}
+                extra={
           <Space wrap>
-            <Button
-              htmlType="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!canEditDetails || actionsDisabled}
-            >
-              选择照片
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              hidden
-              onChange={handleFileChange}
-            />
-            {source !== null && (
-              <>
-                <Button
-                  htmlType="button"
-                  onClick={() => setStrokes((previous) => previous.slice(0, -1))}
-                  disabled={strokes.length === 0 || actionsDisabled}
-                >
-                  撤销上一笔
-                </Button>
-                <Button
-                  htmlType="button"
-                  onClick={() => setStrokes([])}
-                  disabled={strokes.length === 0 || actionsDisabled}
-                >
-                  清空涂黑
-                </Button>
-              </>
+            <Tag color={statusTone}>
+              {item === null ? t("新建") : statusLabels[language][item.status]}
+            </Tag>
+            {onBack && (
+              <Button icon={<ArrowLeftOutlined />} onClick={onBack}>
+                {t("返回我的物品")}
+              </Button>
             )}
           </Space>
+        }
+      />
 
-          {source !== null && (
-            <>
-              <div
-                style={{
-                  position: "relative",
-                  maxWidth: 560,
-                  marginTop: 16,
-                  touchAction: "none",
-                  userSelect: "none",
-                }}
-              >
-                <img
-                  ref={imageRef}
-                  src={source.url}
-                  alt="待涂黑的拾获照片"
-                  draggable={false}
-                  style={{ display: "block", width: "100%" }}
-                  onLoad={(event) => {
-                    const image = event.currentTarget;
-                    setSource((previous) =>
-                      previous === null
-                        ? previous
-                        : { ...previous, width: image.naturalWidth, height: image.naturalHeight },
-                    );
-                  }}
-                />
-                <canvas
-                  ref={overlayRef}
-                  aria-label="涂黑区域"
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    cursor: "crosshair",
-                  }}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={handlePointerCancel}
-                />
-              </div>
-              <div style={{ marginTop: 8 }}>
-                <Typography.Text type="secondary">
-                  在照片上按住并拖动，画出需要涂黑的矩形。可连续画多块。
-                </Typography.Text>
-              </div>
-              <Checkbox
-                checked={noSensitive}
-                disabled={actionsDisabled}
-                onChange={(event) => setNoSensitive(event.target.checked)}
-                style={{ marginTop: 8 }}
-              >
-                照片不含需要遮挡的敏感信息
-              </Checkbox>
-              <div style={{ marginTop: 12 }}>
-                <Button
-                  type="primary"
-                  htmlType="button"
-                  onClick={() => void redactAndUpload()}
-                  loading={busy === "redact" || busy === "upload"}
-                  disabled={actionsDisabled || (strokes.length === 0 && !noSensitive)}
-                >
-                  涂黑并上传
-                </Button>
-              </div>
-            </>
-          )}
-
-          {redacted !== null && (
-            <div style={{ marginTop: 16 }}>
-              <Typography.Text type="secondary">
-                涂黑图预览（只有这张会上传，原图已丢弃）
-              </Typography.Text>
-              <img
-                src={redacted.url}
-                alt="涂黑后的拾获照片"
-                style={{ display: "block", maxWidth: "100%", marginTop: 8 }}
-              />
-              <Space style={{ marginTop: 8 }} wrap>
-                <a href={redacted.url} download="redacted-image">
-                  下载涂黑图
-                </a>
-                {imageId === null && (
-                  <Button
-                    htmlType="button"
-                    onClick={() => void retryUpload()}
-                    loading={busy === "upload"}
-                    disabled={actionsDisabled}
-                  >
-                    重新上传
-                  </Button>
-                )}
-              </Space>
-            </div>
-          )}
-
-          {imageId !== null && (
-            <Typography.Paragraph type="success" style={{ marginTop: 8 }}>
-              涂黑图已上传。
-            </Typography.Paragraph>
-          )}
-        </Card>
-
-        <Card title="第二步：填写拾获信息" style={{ marginBottom: 16 }}>
-          <Form
-            form={form}
-            layout="vertical"
-            initialValues={formValuesFrom(toFields(initialItem ?? {}))}
-            onValuesChange={(changed: FoundFormValues) => {
-              setNotice(null);
-              form.setFields(
-                Object.keys(changed)
-                  .filter(isFieldName)
-                  .map((name) => ({ name, errors: [] })),
-              );
-            }}
-          >
-            <Form.Item name="category" label="类别">
-              <Select<Category>
-                options={categoryOptions}
-                placeholder="可稍后手填"
-                allowClear
-                disabled={!tagsEditable || wrongType}
-              />
-            </Form.Item>
-            <Form.Item name="color" label="颜色">
-              <Select<Color>
-                options={colorOptions}
-                placeholder="可稍后手填"
-                allowClear
-                disabled={!tagsEditable || wrongType}
-              />
-            </Form.Item>
-            <Form.Item
-              name="occurred_on"
-              label="拾获日期"
-              rules={[
-                {
-                  validator: (_, value: string | null | undefined) =>
-                    !value || isValidDate(value)
-                      ? Promise.resolve()
-                      : Promise.reject(new Error("请选择有效日期，格式为 YYYY-MM-DD")),
-                },
-              ]}
-            >
-              <Input type="date" disabled={!canEditDetails || wrongType} />
-            </Form.Item>
-            <Form.Item
-              name="day_part"
-              label="拾获时段"
-              rules={[
-                {
-                  type: "enum",
-                  enum: dayPartOptions.map((option) => option.value),
-                  message: "请选择有效时段",
-                },
-              ]}
-            >
-              <Select<DayPart>
-                options={dayPartOptions}
-                placeholder="请选择时段"
-                allowClear
-                disabled={!canEditDetails || wrongType}
-              />
-            </Form.Item>
-            <Form.Item name="found_place" label="拾获地点">
-              <Select<PlaceCode>
-                options={placeOptions}
-                placeholder="请选择拍照所在的一栋楼"
-                allowClear
-                disabled={!canEditDetails || wrongType}
-              />
-            </Form.Item>
-            <Form.Item
-              name="place_note"
-              label="补充位置（可选）"
-              rules={[{ max: 80, message: "补充位置最多填写 80 个字符" }]}
-            >
-              <Input
-                placeholder="例如：二楼靠窗"
-                maxLength={80}
-                showCount
-                disabled={!canEditDetails || wrongType}
-              />
-            </Form.Item>
-            <Form.Item
-              name="brand"
-              label="品牌（可选）"
-              rules={[{ max: 40, message: "品牌最多填写 40 个字符" }]}
-            >
-              <Input
-                placeholder="例如物品的品牌名称"
-                maxLength={40}
-                showCount
-                disabled={!canEditDetails || wrongType}
-              />
-            </Form.Item>
-            <Form.Item
-              name="description"
-              label="物品描述（可选）"
-              rules={[{ max: 500, message: "物品描述最多填写 500 个字符" }]}
-            >
-              <Input.TextArea
-                placeholder="补充物品的外观等信息"
-                rows={3}
-                maxLength={500}
-                showCount
-                disabled={!canEditDetails || wrongType}
-              />
-            </Form.Item>
-          </Form>
-        </Card>
-
-        {jobAlert !== null && (
-          <Alert
-            type={jobAlert.type}
-            showIcon
-            icon={job?.status === "processing" ? <Spin size="small" /> : undefined}
-            message={jobAlert.text}
-            style={{ marginBottom: 16 }}
-          />
-        )}
-
-        <Space wrap>
-          {canEditDetails && (
-            <>
-              <Button
-                htmlType="button"
-                onClick={() => void submit("save")}
-                loading={busy === "save"}
-                disabled={actionsDisabled || wrongType}
-              >
-                保存草稿
-              </Button>
-              <Button
-                type="primary"
-                htmlType="button"
-                onClick={() => void submit("publish")}
-                loading={busy === "publish"}
-                disabled={actionsDisabled || wrongType}
-              >
-                发布
-              </Button>
-            </>
-          )}
-          {showConfirm && (
+      {wrongType && (
+        <Alert
+          type="error"
+          showIcon
+          message={t("此页面用于拾获登记，请打开对应的失物页面。")}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {notice !== null && (
+        <Alert
+          type={notice.type}
+          showIcon
+          message={t(notice.text)}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {needsRefresh && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t("物品已被更新，请载入最新记录并核对后再操作。")}
+          action={
             <Button
-              type="primary"
-              htmlType="button"
-              onClick={() => void submitConfirm()}
-              loading={busy === "confirm"}
-              disabled={actionsDisabled || job?.status === "processing"}
-            >
-              确认类别和颜色
-            </Button>
-          )}
-          {pending !== null && (
-            <Button
-              htmlType="button"
-              onClick={() =>
-                void (pending.kind === "confirm"
-                  ? submitConfirm(true)
-                  : submit(pending.intent, true))
-              }
-              disabled={busy !== null}
-            >
-              重试上次提交
-            </Button>
-          )}
-          {needsRefresh && (
-            <Button
-              htmlType="button"
+              size="small"
               onClick={() => void refreshItem()}
               loading={busy === "refresh"}
               disabled={busy !== null}
             >
-              刷新并载入服务器内容
+              {t("刷新并载入服务器内容")}
             </Button>
-          )}
-        </Space>
-      </section>
-    </ConfigProvider>
+          }
+          style={{ marginBottom: 16 }}
+        />
+      )}
+
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={formValuesFrom(toFields(initialItem ?? {}))}
+        onValuesChange={(changed: FoundFormValues) => {
+          setNotice(null);
+          // Only touch fields that actually show an error; calling setFields on
+          // every keystroke makes rc-field-form's meta diff warn spuriously.
+          const invalid = new Set(
+            form.getFieldsError().flatMap((field) => (field.errors.length ? [field.name[0]] : [])),
+          );
+          const names = Object.keys(changed)
+            .filter(isFieldName)
+            .filter((name) => invalid.has(name));
+          if (names.length) {
+            form.setFields(names.map((name) => ({ name, errors: [] })));
+          }
+        }}
+      >
+        <div className="clf-form-layout">
+          <div className="clf-form-main">
+            <Card className="clf-section-card" title={t("第一步：拍照并涂黑")}>
+              <Alert
+                type="warning"
+                showIcon
+                message={t(
+                  "先涂黑姓名、学号、图案、码数和序列号，再上传。原图不会上传。",
+                )}
+                style={{ marginBottom: 16 }}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+                onChange={handleFileChange}
+              />
+
+              {canEditDetails && source === null && redacted === null && (
+                <div
+                  className={`clf-upload-zone${dragging ? " clf-upload-zone--active" : ""}`}
+                  role="button"
+                  tabIndex={actionsDisabled ? -1 : 0}
+                  aria-disabled={actionsDisabled}
+                  onClick={() => {
+                    if (!actionsDisabled) fileInputRef.current?.click();
+                  }}
+                  onKeyDown={(event) => {
+                    if ((event.key === "Enter" || event.key === " ") && !actionsDisabled) {
+                      event.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    if (!actionsDisabled) setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={handleDrop}
+                >
+                  <PictureOutlined style={{ fontSize: 30, color: "var(--clf-primary)" }} />
+                  <strong>{t("点击或拖拽照片到这里")}</strong>
+                  <span>{t("支持 JPEG、PNG、WebP，最大 5MB")}</span>
+                </div>
+              )}
+
+              {source !== null && (
+                <>
+                  <Space wrap>
+                    <Button
+                      htmlType="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={!canEditDetails || actionsDisabled}
+                    >
+                      {t("选择照片")}
+                    </Button>
+                    <Button
+                      htmlType="button"
+                      onClick={() => setStrokes((previous) => previous.slice(0, -1))}
+                      disabled={strokes.length === 0 || actionsDisabled}
+                    >
+                      {t("撤销上一笔")}
+                    </Button>
+                    <Button
+                      htmlType="button"
+                      onClick={() => setStrokes([])}
+                      disabled={strokes.length === 0 || actionsDisabled}
+                    >
+                      {t("清空涂黑")}
+                    </Button>
+                  </Space>
+
+                  <div className="clf-redact-stage">
+                    <img
+                      ref={imageRef}
+                      src={source.url}
+                      alt={t("待涂黑的拾获照片")}
+                      draggable={false}
+                      onLoad={(event) => {
+                        const image = event.currentTarget;
+                        setSource((previous) =>
+                          previous === null
+                            ? previous
+                            : {
+                                ...previous,
+                                width: image.naturalWidth,
+                                height: image.naturalHeight,
+                              },
+                        );
+                      }}
+                    />
+                    <canvas
+                      ref={overlayRef}
+                      aria-label={t("涂黑区域")}
+                      onPointerDown={handlePointerDown}
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerCancel={handlePointerCancel}
+                    />
+                  </div>
+                  <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+                    {t("拖动鼠标涂黑敏感信息。")}
+                  </Typography.Text>
+                  <Checkbox
+                    checked={noSensitive}
+                    disabled={actionsDisabled}
+                    onChange={(event) => setNoSensitive(event.target.checked)}
+                    style={{ marginTop: 8 }}
+                  >
+                    {t("照片不含需要遮挡的敏感信息")}
+                  </Checkbox>
+                  <div style={{ marginTop: 12 }}>
+                    <Button
+                      type="primary"
+                      htmlType="button"
+                      onClick={() => void redactAndUpload()}
+                      loading={busy === "redact" || busy === "upload"}
+                      disabled={actionsDisabled || (strokes.length === 0 && !noSensitive)}
+                    >
+                      {t("涂黑并上传")}
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {redacted !== null && (
+                <div style={{ marginTop: 16 }}>
+                  <Typography.Text type="secondary">
+                    {t("涂黑图预览")}
+                  </Typography.Text>
+                  <img
+                    src={redacted.url}
+                    alt={t("涂黑后的拾获照片")}
+                    style={{
+                      display: "block",
+                      maxWidth: "100%",
+                      marginTop: 8,
+                      borderRadius: 12,
+                    }}
+                  />
+                  <Space style={{ marginTop: 8 }} wrap>
+                    <a href={redacted.url} download="redacted-image">
+                      {t("下载涂黑图")}
+                    </a>
+                    {imageId === null && (
+                      <Button
+                        htmlType="button"
+                        onClick={() => void retryUpload()}
+                        loading={busy === "upload"}
+                        disabled={actionsDisabled}
+                      >
+                        {t("重新上传")}
+                      </Button>
+                    )}
+                  </Space>
+                </div>
+              )}
+
+              {imageId !== null && (
+                <Typography.Paragraph type="success" style={{ marginTop: 8 }}>
+                  {t("涂黑图已上传。")}
+                </Typography.Paragraph>
+              )}
+            </Card>
+
+            <Card className="clf-section-card" title={t("第二步：填写拾获信息")}>
+              <div className="clf-field-grid">
+                <Form.Item name="category" label={t("类别")}>
+                  <Select<Category>
+                    options={categoryOrder.map((value) => ({
+                      value,
+                      label: categoryLabels[language][value],
+                    }))}
+                    placeholder={t("可稍后手填")}
+                    allowClear
+                    disabled={!tagsEditable || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item name="color" label={t("颜色")}>
+                  <Select<Color>
+                    options={colorOrder.map((value) => ({
+                      value,
+                      label: colorLabels[language][value],
+                    }))}
+                    placeholder={t("可稍后手填")}
+                    allowClear
+                    disabled={!tagsEditable || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="occurred_on"
+                  label={t("拾获日期")}
+                  getValueProps={(value: string | null) => ({
+                    value: value ? dayjs(value) : null,
+                  })}
+                  normalize={(value: Dayjs | null) =>
+                    value ? value.format("YYYY-MM-DD") : null
+                  }
+                  rules={[
+                    {
+                      validator: (_, value: string | null | undefined) =>
+                        !value || isValidDate(value)
+                          ? Promise.resolve()
+                          : Promise.reject(new Error(t("请选择有效日期，格式为 YYYY-MM-DD"))),
+                    },
+                  ]}
+                >
+                  <DatePicker
+                    format="YYYY-MM-DD"
+                    locale={language === "zh" ? zhCN.DatePicker : enUS.DatePicker}
+                    placeholder={t("请选择日期")}
+                    style={{ width: "100%" }}
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="day_part"
+                  label={t("拾获时段")}
+                  rules={[
+                    {
+                      type: "enum",
+                      enum: dayPartOrder,
+                      message: t("请选择有效时段"),
+                    },
+                  ]}
+                >
+                  <Select<DayPart>
+                    options={dayPartOrder.map((value) => ({
+                      value,
+                      label: dayPartLabels[language][value],
+                    }))}
+                    placeholder={t("请选择时段")}
+                    allowClear
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="found_place"
+                  label={t("拾获地点")}
+                >
+                  <CampusMapPicker
+                    mode="single"
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="place_note"
+                  label={t("补充位置（可选）")}
+                  rules={[{ max: 80, message: t("补充位置最多填写 80 个字符") }]}
+                >
+                  <Input
+                    placeholder={t("例如：二楼靠窗")}
+                    maxLength={80}
+                    showCount
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="brand"
+                  label={t("品牌（可选）")}
+                  rules={[{ max: 40, message: t("品牌最多填写 40 个字符") }]}
+                >
+                  <Input
+                    placeholder={t("例如物品的品牌名称")}
+                    maxLength={40}
+                    showCount
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+                <Form.Item
+                  className="clf-field-wide"
+                  name="description"
+                  label={t("物品描述（可选）")}
+                  rules={[{ max: 500, message: t("物品描述最多填写 500 个字符") }]}
+                >
+                  <Input.TextArea
+                    placeholder={t("颜色、型号、特征等")}
+                    rows={3}
+                    maxLength={500}
+                    showCount
+                    disabled={!canEditDetails || wrongType}
+                  />
+                </Form.Item>
+              </div>
+            </Card>
+          </div>
+
+          <aside className="clf-form-aside">
+            <Card className="clf-section-card" title={t("发布")}>
+              {jobAlert !== null && (
+                <Alert
+                  type={jobAlert.type}
+                  showIcon
+                  icon={job?.status === "processing" ? <Spin size="small" /> : undefined}
+                  message={t(jobAlert.text)}
+                  style={{ marginBottom: 12 }}
+                />
+              )}
+              <p className="clf-hint" style={{ marginBottom: 14 }}>
+                {t("发布前需填日期、时段和地点。")}
+              </p>
+              <Space direction="vertical" size={10} style={{ width: "100%" }}>
+                {canEditDetails && (
+                  <>
+                    <Button
+                      type="primary"
+                      block
+                      htmlType="button"
+                      onClick={() => void submit("publish")}
+                      loading={busy === "publish"}
+                      disabled={actionsDisabled || wrongType}
+                    >
+                      {t("发布")}
+                    </Button>
+                    <Button
+                      block
+                      htmlType="button"
+                      onClick={() => void submit("save")}
+                      loading={busy === "save"}
+                      disabled={actionsDisabled || wrongType}
+                    >
+                      {t("保存草稿")}
+                    </Button>
+                  </>
+                )}
+                {showConfirm && (
+                  <Button
+                    type="primary"
+                    block
+                    htmlType="button"
+                    onClick={() => void submitConfirm()}
+                    loading={busy === "confirm"}
+                    disabled={actionsDisabled || job?.status === "processing"}
+                  >
+                    {t("确认类别和颜色")}
+                  </Button>
+                )}
+                {pending !== null && (
+                  <Button
+                    block
+                    htmlType="button"
+                    onClick={() =>
+                      void (pending.kind === "confirm"
+                        ? submitConfirm(true)
+                        : submit(pending.intent, true))
+                    }
+                    disabled={busy !== null}
+                  >
+                    {t("重试上次提交")}
+                  </Button>
+                )}
+              </Space>
+            </Card>
+          </aside>
+        </div>
+      </Form>
+    </section>
   );
 }

@@ -526,3 +526,22 @@ def test_replay_of_stored_response_returns_first_result(
     assert status == 201
     assert replayed == created  # 拿到的是第一次的结果
     assert len(items.ITEMS) == 1  # 没有写出第二条
+
+
+def test_found_item_accepts_a_fixed_path_place() -> None:
+    """拾获地点可以是一条固定路径，公开投影保留路径代码。"""
+    owner = _user()
+    item = _create(
+        owner,
+        type="found",
+        found_place="path_library_canteen_1",
+        occurred_on="2026-11-30",
+        day_part="morning",
+    )
+    assert item.found_place == "path_library_canteen_1"
+
+    published = items.publish_item(owner, item.id, item.version)
+    assert published.status == "open"
+
+    public = items.to_public_view(published, published.found_place)
+    assert public.place_code == "path_library_canteen_1"

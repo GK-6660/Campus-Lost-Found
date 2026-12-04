@@ -20,8 +20,10 @@ _users_by_no: dict[str, dict] = {}
 _users_by_id: dict[str, dict] = {}
 _sessions: dict[str, str] = {}
 
-# 登录失败的统一提示，学号错和密码错必须一字不差（API-AUTH-02）。
-_LOGIN_FAILURE = "学号或密码错误"
+# 登录按学号是否存在分开提示。页面用错误码切换中英文，这里的中文给接口直接阅读。
+_LOGIN_UNKNOWN = "学号未注册或输入有误，请检查或先注册"
+_LOGIN_PASSWORD = "学号或密码输入有误，请重新输入"
+_REGISTER_EXISTS = "该学号已创建过账号，请直接登录"
 
 # 查重和写入必须一步完成：FastAPI 同步路由跑在线程池里，
 # 并发注册同一学号时，没有锁会出现两个同学号用户。
@@ -35,7 +37,11 @@ def register(student_no: str, nickname: str, password: str) -> User:
             # 5.14 规定 fields[].code 只能取 required/unknown_enum/too_long/invalid_file；
             # main.py 把 RequestValidationError 里不属于 missing/too_long 的都归为
             # unknown_enum，这里沿用同一口径。需要组长确认（见提交说明）。
-            raise ValidationError([FieldError("student_no", "unknown_enum")], "学号已被注册")
+            raise ValidationError(
+                [FieldError("student_no", "unknown_enum")],
+                _REGISTER_EXISTS,
+                code="account_exists",
+            )
         record = {
             "user": User(id=str(uuid4()), student_no=student_no, nickname=nickname, role="user"),
             "password_hash": _hasher.hash(password),
@@ -46,10 +52,12 @@ def register(student_no: str, nickname: str, password: str) -> User:
 
 
 def login(student_no: str, password: str) -> User:
-    """学号或密码任何一项错都抛同一个 Unauthenticated，不说明是哪一项。"""
+    """学号不存在和密码不匹配返回不同错误码，前端按语言显示对应提示。"""
     record = _users_by_no.get(student_no)
-    if record is None or not _hasher.verify(password, record["password_hash"]):
-        raise Unauthenticated(_LOGIN_FAILURE)
+    if record is None:
+        raise Unauthenticated(_LOGIN_UNKNOWN, code="student_not_registered")
+    if not _hasher.verify(password, record["password_hash"]):
+        raise Unauthenticated(_LOGIN_PASSWORD, code="invalid_credentials")
     return record["user"]
 
 
@@ -77,6 +85,26 @@ def require_admin(user: User) -> None:
     """role 不是 admin 直接拒绝（CON-04：权限只认服务端数据）。"""
     if user.role != "admin":
         raise Forbidden("需要管理员权限")
+
+
+def seed_admin(student_no: str, nickname: str, password: str) -> User:
+    """启动时写入一名管理员。学号已存在则不改密码、不改角色。"""
+    with _register_lock:
+        existing = _users_by_no.get(student_no)
+        if existing is not None:
+            return existing["user"]
+        record = {
+            "user": User(
+                id=str(uuid4()),
+                student_no=student_no,
+                nickname=nickname,
+                role="admin",
+            ),
+            "password_hash": _hasher.hash(password),
+        }
+        _users_by_no[student_no] = record
+        _users_by_id[record["user"].id] = record
+        return record["user"]
 
 
 def _reset() -> None:

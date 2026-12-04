@@ -2,22 +2,38 @@ import {
   Alert,
   Button,
   Card,
-  ConfigProvider,
-  Empty,
-  Select,
+  Input,
+  Modal,
+  Skeleton,
   Space,
-  Spin,
   Tag,
   Typography,
 } from "antd";
-import enUS from "antd/locale/en_US";
-import zhCN from "antd/locale/zh_CN";
-import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeftOutlined,
+  CalendarOutlined,
+  ClockCircleOutlined,
+  EnvironmentOutlined,
+  PictureOutlined,
+} from "@ant-design/icons";
+import { useEffect, useState } from "react";
 
-import { ApiError } from "../api/client";
+import { ApiError, newRequestId } from "../api/client";
 import { submitClaim } from "../api/claims";
 import { loadMatches } from "../api/matches";
-import type { Category, ClaimResult, Color, DayPart, Item, PlaceCode } from "../api/types";
+import { createReport } from "../api/reports";
+import type { Category, ClaimResult, Color, DayPart, FoundPlaceCode, Item } from "../api/types";
+import EmptyBoxArt from "../components/EmptyBoxArt";
+import PageHeader from "../components/PageHeader";
+import { translate, useLanguage } from "../i18n";
+import type { Language } from "../i18n";
+import {
+  categoryLabels,
+  colorLabels,
+  dayPartLabels,
+  foundPlaceLabel,
+  reasonLabels,
+} from "../labels";
 
 /**
  * C 组：候选与已找回。
@@ -37,7 +53,7 @@ type PublicItem = {
   type: "lost" | "found";
   category: Category | null;
   color: Color | null;
-  place_code: PlaceCode | null;
+  place_code: FoundPlaceCode | null;
   place_note: string | null;
   occurred_on: string | null;
   day_part: DayPart | null;
@@ -57,103 +73,14 @@ type Match = {
 };
 
 type ClaimedState = Record<string, ClaimResult>;
-type Language = "zh" | "en";
 
 type Props = {
   /** 失主已发布的失物记录。本页用它作为 lost_item_id 查询候选并提交找回。 */
   item: Item;
   /** 未登录时由集成页决定跳转，不在本页约定路由。 */
   onLoginRequired?: () => void;
-};
-
-const categoryLabels: Record<Language, Record<Category, string>> = {
-  zh: {
-    earphones: "耳机",
-    campus_card: "校园卡",
-    keys: "钥匙",
-    bottle: "水杯",
-    book: "书",
-    clothing: "衣物",
-    electronics: "电子产品",
-    umbrella: "伞",
-    bag: "包",
-    other: "其他",
-    unknown: "未知",
-  },
-  en: {
-    earphones: "Earphones",
-    campus_card: "Campus card",
-    keys: "Keys",
-    bottle: "Bottle",
-    book: "Book",
-    clothing: "Clothing",
-    electronics: "Electronics",
-    umbrella: "Umbrella",
-    bag: "Bag",
-    other: "Other",
-    unknown: "Unknown",
-  },
-};
-
-const colorLabels: Record<Language, Record<Color, string>> = {
-  zh: {
-    black: "黑色",
-    white: "白色",
-    gray: "灰色",
-    red: "红色",
-    orange: "橙色",
-    yellow: "黄色",
-    green: "绿色",
-    blue: "蓝色",
-    purple: "紫色",
-    pink: "粉色",
-    brown: "棕色",
-    multi: "多色",
-    unknown: "未知",
-  },
-  en: {
-    black: "Black",
-    white: "White",
-    gray: "Gray",
-    red: "Red",
-    orange: "Orange",
-    yellow: "Yellow",
-    green: "Green",
-    blue: "Blue",
-    purple: "Purple",
-    pink: "Pink",
-    brown: "Brown",
-    multi: "Multicolor",
-    unknown: "Unknown",
-  },
-};
-
-const placeLabels: Record<Language, Record<PlaceCode, string>> = {
-  zh: {
-    library: "图书馆",
-    teaching_a: "教学楼A",
-    teaching_b: "教学楼B",
-    canteen_1: "一食堂",
-    canteen_2: "二食堂",
-    dorm: "宿舍区",
-    gym: "体育馆",
-    admin_building: "行政楼",
-  },
-  en: {
-    library: "Library",
-    teaching_a: "Teaching Building A",
-    teaching_b: "Teaching Building B",
-    canteen_1: "Canteen 1",
-    canteen_2: "Canteen 2",
-    dorm: "Dormitories",
-    gym: "Gym",
-    admin_building: "Administration Building",
-  },
-};
-
-const dayPartLabels: Record<Language, Record<DayPart, string>> = {
-  zh: { morning: "上午", afternoon: "下午", evening: "晚上" },
-  en: { morning: "Morning", afternoon: "Afternoon", evening: "Evening" },
+  /** 返回我的物品。 */
+  onBack?: () => void;
 };
 
 const resultLabels: Record<Language, Record<ClaimResult, string>> = {
@@ -164,8 +91,6 @@ const resultLabels: Record<Language, Record<ClaimResult, string>> = {
 /** 只翻译界面文案；枚举值始终使用接口约定的英文。 */
 const english: Record<string, string> = {
   候选与已找回: "Matches and recovery",
-  "为这条失物查看候选拾获，并标记是否已找回。":
-    "Review candidate found items for this lost item, and mark whether it was recovered.",
   "候选加载失败，请稍后重试。": "Failed to load matches. Please try again later.",
   没有候选: "No matches yet",
   "正在加载候选…": "Loading matches...",
@@ -189,11 +114,21 @@ const english: Record<string, string> = {
   "匹配分数仅用于排序，不作为领回判定。":
     "The match score is for ordering only and is not proof of ownership.",
   界面语言: "Interface language",
+  举报: "Report",
+  已举报: "Reported",
+  举报这条物品: "Report this item",
+  举报理由: "Reason for reporting",
+  "请输入 1–200 字的举报理由。": "Enter a reason of 1–200 characters.",
+  "已提交举报，管理员会处理。": "Report submitted. An administrator will review it.",
+  "举报失败，请稍后重试。": "Could not submit the report. Please try again later.",
+  取消: "Cancel",
+  提交举报: "Submit report",
+  返回我的物品: "Back to my items",
+  "有新候选时会通知你。": "We will notify you when a new match appears.",
+  暂无图片: "No photo",
+  查看图片: "View photo",
+  "这条拾获已标记为已找回": "This found item has been marked as returned.",
 };
-
-function translate(text: string, language: Language): string {
-  return language === "en" ? (english[text] ?? text) : text;
-}
 
 function scoreLabel(score: number, language: Language): string {
   return language === "en"
@@ -201,37 +136,62 @@ function scoreLabel(score: number, language: Language): string {
     : `匹配分 ${score}/100，仅用于排序`;
 }
 
-function Thumbnail({ imageId }: { imageId: string | null }) {
+function reasonText(reason: Reason, language: Language): string {
+  if (language === "zh") return reason.text;
+  return reasonLabels[language][reason.code] ?? reason.text;
+}
+
+function Thumbnail({
+  imageId,
+  alt,
+  emptyLabel,
+  viewLabel,
+}: {
+  imageId: string | null;
+  alt: string;
+  emptyLabel: string;
+  viewLabel: string;
+}) {
   const [hidden, setHidden] = useState(false);
-  if (imageId === null || hidden) return null;
+  if (imageId === null || hidden) {
+    return (
+      <div className="clf-match-thumb">
+        <PictureOutlined style={{ fontSize: 28 }} />
+        <span>{emptyLabel}</span>
+      </div>
+    );
+  }
   return (
-    <img
-      src={`/api/v1/files/${encodeURIComponent(imageId)}`}
-      alt=""
-      loading="lazy"
-      onError={() => setHidden(true)}
-      style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 6, display: "block" }}
-    />
+    <a
+      className="clf-match-thumb"
+      href={`/api/v1/files/${encodeURIComponent(imageId)}`}
+      target="_blank"
+      rel="noreferrer"
+      title={viewLabel}
+      aria-label={viewLabel}
+    >
+      <img src={`/api/v1/files/${encodeURIComponent(imageId)}`} alt={alt} loading="lazy" onError={() => setHidden(true)} />
+    </a>
   );
 }
 
-export default function MatchesPage({ item, onLoginRequired }: Props) {
-  const [language, setLanguage] = useState<Language>("zh");
-  const languageRef = useRef<Language>("zh");
+export default function MatchesPage({ item, onLoginRequired, onBack }: Props) {
+  const { language } = useLanguage();
+  const t = (text: string) => translate(text, language, english);
   const [matches, setMatches] = useState<Match[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [claimed, setClaimed] = useState<ClaimedState>({});
   const [claiming, setClaiming] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [reporting, setReporting] = useState<Match | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportRequestId, setReportRequestId] = useState("");
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reported, setReported] = useState<Record<string, boolean>>({});
 
-  const t = (text: string) => translate(text, languageRef.current);
   const isLost = item.type === "lost";
-
-  function changeLanguage(next: Language) {
-    languageRef.current = next;
-    setLanguage(next);
-  }
 
   useEffect(() => {
     if (!isLost) return;
@@ -281,155 +241,245 @@ export default function MatchesPage({ item, onLoginRequired }: Props) {
     }
   }
 
+  function openReport(match: Match) {
+    setReportReason("");
+    setReportRequestId(newRequestId());
+    setReportError(null);
+    setReporting(match);
+  }
+
+  function closeReport() {
+    if (reportBusy) return;
+    setReporting(null);
+    setReportReason("");
+    setReportError(null);
+  }
+
+  async function submitReport() {
+    if (reporting === null || reportBusy) return;
+    const reason = reportReason.trim();
+    if (reason.length < 1 || Array.from(reason).length > 200) {
+      setReportError("请输入 1–200 字的举报理由。");
+      return;
+    }
+    setReportBusy(true);
+    setReportError(null);
+    const itemId = reporting.counterpart.item_id;
+    try {
+      await createReport(itemId, reason, reportRequestId || newRequestId());
+      setReported((previous) => ({ ...previous, [itemId]: true }));
+      setReporting(null);
+      setReportReason("");
+      setNotice({ type: "success", text: "已提交举报，管理员会处理。" });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "unauthenticated") {
+        setReportError("请先登录后再操作。");
+        onLoginRequired?.();
+        return;
+      }
+      setReportError("举报失败，请稍后重试。");
+    } finally {
+      setReportBusy(false);
+    }
+  }
+
   return (
-    <ConfigProvider locale={language === "zh" ? zhCN : enUS}>
-      <section
-        lang={language === "zh" ? "zh-CN" : "en"}
-        style={{ maxWidth: 720, margin: "0 auto" }}
-      >
-        <Space style={{ marginBottom: 16 }}>
-          <span>{t("界面语言")} / Language</span>
-          <Select
-            aria-label="界面语言 / Interface language"
-            value={language}
-            onChange={changeLanguage}
-            options={[
-              { label: "中文", value: "zh" },
-              { label: "English", value: "en" },
-            ]}
-            style={{ minWidth: 120 }}
-          />
-        </Space>
+    <section>
+      <PageHeader
+        title={t("候选与已找回")}
+        extra={
+          onBack ? (
+            <Button icon={<ArrowLeftOutlined />} onClick={onBack}>
+              {t("返回我的物品")}
+            </Button>
+          ) : undefined
+        }
+      />
 
-        <Typography.Title level={2} style={{ marginTop: 0 }}>
-          {t("候选与已找回")}
-        </Typography.Title>
-        <Typography.Paragraph type="secondary">
-          {t("为这条失物查看候选拾获，并标记是否已找回。")}
-        </Typography.Paragraph>
+      {notice && (
+        <Alert
+          type={notice.type}
+          showIcon
+          message={t(notice.text)}
+          style={{ marginBottom: 16 }}
+        />
+      )}
 
-        {notice && (
-          <Alert
-            type={notice.type}
-            showIcon
-            message={t(notice.text)}
-            style={{ marginBottom: 16 }}
-          />
-        )}
+      {!isLost ? (
+        <Alert type="error" showIcon message={t("这条记录不是失物，无法查看候选。")} />
+      ) : loading ? (
+        <div className="clf-item-grid" aria-busy="true" aria-label={t("正在加载候选…")}>
+          {[0, 1].map((key) => (
+            <Card key={key} className="clf-match-card">
+              <Skeleton active paragraph={{ rows: 4 }} />
+            </Card>
+          ))}
+        </div>
+      ) : loadError ? (
+        <Alert type="error" showIcon message={t(loadError)} />
+      ) : matches === null || matches.length === 0 ? (
+        <div className="clf-empty">
+          <EmptyBoxArt />
+          <h3 className="clf-empty-title">{t("没有候选")}</h3>
+          <p className="clf-empty-desc">{t("有新候选时会通知你。")}</p>
+        </div>
+      ) : (
+        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          {matches.map((match) => {
+            const counterpart = match.counterpart;
+            const claimResult = claimed[match.found_item_id];
+            const place = counterpart.place_code
+              ? foundPlaceLabel(counterpart.place_code, language)
+              : null;
+            return (
+              <Card key={match.id} className="clf-match-card">
+                <div className="clf-match-grid">
+                  <Thumbnail
+                    imageId={counterpart.image_id}
+                    alt={t("查看图片")}
+                    emptyLabel={t("暂无图片")}
+                    viewLabel={t("查看图片")}
+                  />
+                  <div>
+                    <span className="clf-score">{scoreLabel(match.score, language)}</span>
 
-        {!isLost ? (
-          <Alert type="error" showIcon message={t("这条记录不是失物，无法查看候选。")} />
-        ) : loading ? (
-          <Spin tip={t("正在加载候选…")} style={{ display: "block", margin: "32px auto" }}>
-            <div style={{ minHeight: 120 }} />
-          </Spin>
-        ) : loadError ? (
-          <Alert type="error" showIcon message={t(loadError)} />
-        ) : matches === null || matches.length === 0 ? (
-          <Empty description={t("没有候选")} style={{ marginTop: 48 }} />
-        ) : (
-          <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-            {matches.map((match) => {
-              const counterpart = match.counterpart;
-              const claimResult = claimed[match.found_item_id];
-              return (
-                <Card key={match.id} size="small">
-                  <Space wrap style={{ justifyContent: "space-between", width: "100%" }}>
-                    <Thumbnail imageId={counterpart.image_id} />
-                    <Space direction="vertical" size={2}>
-                      <Typography.Text strong>{scoreLabel(match.score, language)}</Typography.Text>
-                      <Typography.Text type="secondary">
-                        {t("类别")}:{" "}
+                    <Space size={[6, 6]} wrap style={{ marginTop: 10 }}>
+                      <Tag>
                         {counterpart.category
                           ? categoryLabels[language][counterpart.category]
                           : "—"}
-                      </Typography.Text>
-                      <Typography.Text type="secondary">
-                        {t("颜色")}:{" "}
-                        {counterpart.color ? colorLabels[language][counterpart.color] : "—"}
-                      </Typography.Text>
-                    </Space>
-                    <Space direction="vertical" size={2}>
-                      <Typography.Text type="secondary">
-                        {t("地点")}:{" "}
-                        {counterpart.place_code
-                          ? placeLabels[language][counterpart.place_code]
-                          : "—"}
-                      </Typography.Text>
-                      {counterpart.place_note && (
-                        <Typography.Text type="secondary">
-                          {t("位置备注")}: {counterpart.place_note}
-                        </Typography.Text>
-                      )}
-                      <Typography.Text type="secondary">
-                        {t("日期")}: {counterpart.occurred_on ?? "—"}
-                      </Typography.Text>
-                      <Typography.Text type="secondary">
-                        {t("时段")}:{" "}
-                        {counterpart.day_part ? dayPartLabels[language][counterpart.day_part] : "—"}
-                      </Typography.Text>
-                    </Space>
-                  </Space>
-
-                  {match.reasons.length > 0 && (
-                    <Space direction="vertical" size={2} style={{ marginTop: 12, width: "100%" }}>
-                      <Typography.Text strong>{t("为什么像")}</Typography.Text>
-                      {match.reasons.map((reason) => (
-                        <Typography.Text key={`${reason.code}-${reason.text}`}>
-                          {reason.points >= 0 ? `+${reason.points}` : reason.points} · {reason.text}
-                        </Typography.Text>
-                      ))}
-                    </Space>
-                  )}
-
-                  {match.conflicts.length > 0 && (
-                    <Space direction="vertical" size={2} style={{ marginTop: 12, width: "100%" }}>
-                      <Typography.Text strong type="danger">
-                        {t("冲突")}
-                      </Typography.Text>
-                      {match.conflicts.map((reason) => (
-                        <Typography.Text type="danger" key={`${reason.code}-${reason.text}`}>
-                          {reason.points} · {reason.text}
-                        </Typography.Text>
-                      ))}
-                    </Space>
-                  )}
-
-                  <Space style={{ marginTop: 16 }}>
-                    {claimResult ? (
-                      <Tag color={claimResult === "returned" ? "green" : "default"}>
-                        {resultLabels[language][claimResult]}
                       </Tag>
-                    ) : (
-                      <>
-                        <Button
-                          type="primary"
-                          loading={claiming === match.found_item_id}
-                          onClick={() => void handleClaim(match, "returned")}
-                        >
-                          {t("已找回")}
-                        </Button>
-                        <Button
-                          loading={claiming === match.found_item_id}
-                          onClick={() => void handleClaim(match, "not_found")}
-                        >
-                          {t("没找到")}
-                        </Button>
-                      </>
-                    )}
-                  </Space>
-                </Card>
-              );
-            })}
-          </Space>
-        )}
+                      <Tag>
+                        {counterpart.color ? colorLabels[language][counterpart.color] : "—"}
+                      </Tag>
+                      {place && (
+                        <Tag icon={<EnvironmentOutlined />} style={{ whiteSpace: "normal" }}>
+                          {place}
+                          {counterpart.place_note ? ` · ${counterpart.place_note}` : ""}
+                        </Tag>
+                      )}
+                      {counterpart.occurred_on && (
+                        <Tag icon={<CalendarOutlined />}>{counterpart.occurred_on}</Tag>
+                      )}
+                      {counterpart.day_part && (
+                        <Tag icon={<ClockCircleOutlined />}>
+                          {dayPartLabels[language][counterpart.day_part]}
+                        </Tag>
+                      )}
+                    </Space>
 
-        {isLost && (
-          <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
-            {t("匹配分数仅用于排序，不作为领回判定。")}
-          </Typography.Paragraph>
+                    {match.reasons.length > 0 && (
+                      <div style={{ marginTop: 14 }}>
+                        <Typography.Text strong>{t("为什么像")}</Typography.Text>
+                        <ul className="clf-reason-list">
+                          {match.reasons.map((reason) => (
+                            <li key={`${reason.code}-${reason.text}`}>
+                              <span
+                                className={`clf-reason-points${
+                                  reason.points < 0 ? " clf-reason-points--negative" : ""
+                                }`}
+                              >
+                                {reason.points >= 0 ? `+${reason.points}` : reason.points}
+                              </span>
+                              <span>{reasonText(reason, language)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {match.conflicts.length > 0 && (
+                      <div className="clf-conflict">
+                        <strong>{t("冲突")}</strong>
+                        <ul className="clf-reason-list" style={{ marginTop: 4 }}>
+                          {match.conflicts.map((reason) => (
+                            <li key={`${reason.code}-${reason.text}`}>
+                              <span className="clf-reason-points clf-reason-points--negative">
+                                {reason.points}
+                              </span>
+                              <span>{reasonText(reason, language)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="clf-item-actions" style={{ marginTop: 18 }}>
+                      <Space wrap>
+                        {claimResult ? (
+                          <Tag color={claimResult === "returned" ? "green" : "default"}>
+                            {resultLabels[language][claimResult]}
+                          </Tag>
+                        ) : (
+                          <>
+                            <Button
+                              type="primary"
+                              loading={claiming === match.found_item_id}
+                              onClick={() => void handleClaim(match, "returned")}
+                            >
+                              {t("已找回")}
+                            </Button>
+                            <Button
+                              loading={claiming === match.found_item_id}
+                              onClick={() => void handleClaim(match, "not_found")}
+                            >
+                              {t("没找到")}
+                            </Button>
+                          </>
+                        )}
+                      </Space>
+                      {reported[counterpart.item_id] ? (
+                        <Tag>{t("已举报")}</Tag>
+                      ) : (
+                        <Button type="link" danger onClick={() => openReport(match)}>
+                          {t("举报")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </Space>
+      )}
+
+      {isLost && (
+        <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
+          {t("匹配分数仅用于排序，不作为领回判定。")}
+        </Typography.Paragraph>
+      )}
+
+      <Modal
+        title={t("举报这条物品")}
+        open={reporting !== null}
+        onCancel={closeReport}
+        onOk={() => void submitReport()}
+        okText={t("提交举报")}
+        cancelText={t("取消")}
+        confirmLoading={reportBusy}
+        okButtonProps={{ danger: true, disabled: !reportReason.trim() || reportBusy }}
+        cancelButtonProps={{ disabled: reportBusy }}
+        maskClosable={!reportBusy}
+        closable={!reportBusy}
+      >
+        {reportError && (
+          <Alert type="error" showIcon message={t(reportError)} style={{ marginBottom: 12 }} />
         )}
-      </section>
-    </ConfigProvider>
+        <Typography.Paragraph type="secondary">{t("举报理由")}（1–200）</Typography.Paragraph>
+        <Input.TextArea
+          aria-label={t("举报理由")}
+          value={reportReason}
+          rows={4}
+          maxLength={200}
+          showCount
+          disabled={reportBusy}
+          onChange={(event) => {
+            setReportReason(event.target.value);
+            setReportError(null);
+          }}
+        />
+      </Modal>
+    </section>
   );
 }

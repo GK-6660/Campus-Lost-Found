@@ -108,6 +108,14 @@ def taken_down(owner_id: str, item_id: str) -> None:
         )
 
 
+def drop_for_item(item_id: str) -> None:
+    with _LOCK:
+        for notice_id, row in list(_NOTIFICATIONS.items()):
+            notice = row.notification
+            if notice.lost_item_id == item_id or notice.found_item_id == item_id:
+                del _NOTIFICATIONS[notice_id]
+
+
 def list_for(user_id: str) -> tuple[int, list[Notification]]:
     with _LOCK:
         rows = [

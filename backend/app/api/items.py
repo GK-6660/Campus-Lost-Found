@@ -5,11 +5,19 @@ CON-12：路由只做三件事——读会话、查幂等、调一个服务函�
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.api.deps import require_user
 from app.idempotency import replay_if_done, save
-from app.items import close_item, create_item, get_for_viewer, list_mine, publish_item, update_item
+from app.items import (
+    close_item,
+    create_item,
+    delete_item,
+    get_for_viewer,
+    list_mine,
+    publish_item,
+    update_item,
+)
 from app.schemas import (
     Item,
     ItemCreate,
@@ -89,6 +97,12 @@ def post_close(
     item = close_item(user, item_id, body.version)
     save(user.id, body.request_id, item)
     return item
+
+
+@router.delete("/items/{item_id}", status_code=204)
+def delete_item_route(item_id: str, user: Annotated[User, Depends(require_user)]) -> Response:
+    delete_item(user, item_id)
+    return Response(status_code=204)
 
 
 @router.get("/items")

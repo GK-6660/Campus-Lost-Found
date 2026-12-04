@@ -1,8 +1,16 @@
+# macOS
+.DS_Store
+
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+backend/.env
+backend/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Logs
 logs
@@ -147,3 +155,11 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Local agent tooling
+.claude/settings.local.json
+.impeccable/hook.cache.json
+.impeccable/config.local.json
+
+# Deployment tarballs
+clf-deploy-*.tar.gz

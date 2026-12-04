@@ -30,3 +30,10 @@ export function loadNotifications(): Promise<NotificationFeed> {
     items: list.items as Notification[],
   }));
 }
+
+/** 把一条通知标为已读。没有请求体，也不使用 request_id。 */
+export function markNotificationRead(id: string): Promise<Notification> {
+  return request<Notification>("/notifications/" + encodeURIComponent(id) + "/read", {
+    method: "POST",
+  });
+}
